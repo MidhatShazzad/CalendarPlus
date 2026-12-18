@@ -1,0 +1,20 @@
+#!/usr/bin/env sh
+set -eu
+
+MSG_FILE="$1"
+FIRST_LINE="$(head -n 1 "$MSG_FILE" | tr -d '\r')"
+
+# Allow Git merge and revert commits
+case "$FIRST_LINE" in
+  Merge\ *|Revert\ *)
+    exit 0
+    ;;
+esac
+
+if ! printf '%s\n' "$FIRST_LINE" | grep -Eq '^(feat|fix|perf|refactor|docs|test|chore|build|ci|style)(\([a-z0-9._-]+\))?!?: .+'; then
+  echo "ERROR: Commit message must follow Conventional Commits:" >&2
+  echo "  <type>(optional-scope): <summary>" >&2
+  echo "  Types: feat, fix, perf, refactor, docs, test, chore, build, ci, style" >&2
+  echo "  Got: $FIRST_LINE" >&2
+  exit 1
+fi

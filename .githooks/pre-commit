@@ -1,0 +1,46 @@
+#!/usr/bin/env sh
+set -eu
+
+BRANCH="$(git symbolic-ref --short HEAD 2>/dev/null || true)"
+GIT_DIR="$(git rev-parse --git-dir)"
+
+# 1. Prevent accidental direct commits on main (merges from dev are allowed)
+if [ "$BRANCH" = "main" ] && [ ! -f "$GIT_DIR/MERGE_HEAD" ] && [ "${ALLOW_MAIN_MERGE:-0}" != "1" ]; then
+  echo "ERROR: Direct commits on 'main' are blocked." >&2
+  echo "Develop on 'dev' and merge to 'main' only when production-ready." >&2
+  exit 1
+fi
+
+STAGED_FILES="$(git diff --cached --name-only --diff-filter=ACMR)"
+
+# 2. Block IDE state and sensitive credential files
+for f in $STAGED_FILES; do
+  case "$f" in
+    .idea/*|local.properties|secrets.properties|.env|.env.*|*.jks|*.keystore|*.p12|google-services.json|credentials*.json|*oauth*)
+      echo "ERROR: Forbidden file staged for commit: $f" >&2
+      echo "Unstage it with: git reset HEAD \"$f\"" >&2
+      exit 1
+      ;;
+  esac
+done
+
+# 3. Ensure code/dependency changes bump version.properties
+if [ ! -f "$GIT_DIR/MERGE_HEAD" ] && [ "${SKIP_VERSION_CHECK:-0}" != "1" ]; then
+  NEEDS_VERSION_BUMP=0
+  VERSION_STAGED=0
+  for f in $STAGED_FILES; do
+    case "$f" in
+      app/src/*|app/build.gradle.kts|gradle/libs.versions.toml)
+        NEEDS_VERSION_BUMP=1
+        ;;
+      version.properties)
+        VERSION_STAGED=1
+        ;;
+    esac
+  done
+  if [ "$NEEDS_VERSION_BUMP" = "1" ] && [ "$VERSION_STAGED" = "0" ]; then
+    echo "ERROR: Code or dependency files changed without updating version.properties." >&2
+    echo "Run: ./scripts/bump-version.ps1 build (or patch/minor/major) and stage version.properties." >&2
+    exit 1
+  fi
+fi

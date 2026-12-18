@@ -1,9 +1,29 @@
+import java.io.StringReader
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.hilt)
     alias(libs.plugins.ksp)
     alias(libs.plugins.room)
+}
+
+val versionPropsText = providers.fileContents(
+    rootProject.layout.projectDirectory.file("version.properties"),
+).asText.get()
+val versionProps = Properties().apply { load(StringReader(versionPropsText)) }
+val versionMajor = versionProps.getProperty("VERSION_MAJOR").toInt()
+val versionMinor = versionProps.getProperty("VERSION_MINOR").toInt()
+val versionPatch = versionProps.getProperty("VERSION_PATCH").toInt()
+val versionBuild = versionProps.getProperty("VERSION_BUILD").toInt()
+val versionPreRelease = versionProps.getProperty("VERSION_PRERELEASE", "").trim()
+val appVersionCode = versionProps.getProperty("VERSION_CODE").toInt()
+val appVersionName = buildString {
+    append("$versionMajor.$versionMinor.$versionPatch")
+    if (versionPreRelease.isNotEmpty()) {
+        append("-$versionPreRelease.$versionBuild")
+    }
 }
 
 android {
@@ -16,8 +36,8 @@ android {
         applicationId = "io.github.midhatshazzad.calendarplus"
         minSdk = 29
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -36,6 +56,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 

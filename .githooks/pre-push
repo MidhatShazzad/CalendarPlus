@@ -1,0 +1,23 @@
+#!/usr/bin/env sh
+set -eu
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ]; then
+    if [ ! -f "version.properties" ]; then
+      echo "ERROR: version.properties missing; cannot push to main." >&2
+      exit 1
+    fi
+    # shellcheck disable=SC1091
+    . "./version.properties"
+    if [ -n "${VERSION_PRERELEASE:-}" ]; then
+      echo "ERROR: Cannot push prerelease version ($VERSION_MAJOR.$VERSION_MINOR.$VERSION_PATCH-$VERSION_PRERELEASE.$VERSION_BUILD) to main." >&2
+      echo "Run ./scripts/bump-version.ps1 release first on dev, verify, then merge to main." >&2
+      exit 1
+    fi
+    EXPECTED_HEADER="## [$VERSION_MAJOR.$VERSION_MINOR.$VERSION_PATCH]"
+    if [ ! -f "CHANGELOG.md" ] || ! grep -Fq "$EXPECTED_HEADER" "CHANGELOG.md"; then
+      echo "ERROR: CHANGELOG.md is missing release section '$EXPECTED_HEADER'." >&2
+      exit 1
+    fi
+  fi
+done
