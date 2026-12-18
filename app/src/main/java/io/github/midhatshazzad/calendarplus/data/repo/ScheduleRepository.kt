@@ -89,15 +89,12 @@ class ScheduleRepository @Inject constructor(
         val zone = ZoneId.systemDefault()
         val now = System.currentTimeMillis()
 
-        // Clean up previously generated events if editing an existing schedule
+        val existingDetails = if (schedule.id != 0L) scheduleDao.getWithSlots(schedule.id) else null
+        val existingSlotsById = existingDetails?.slots?.associateBy { it.id }.orEmpty()
+
         val scheduleId = if (schedule.id == 0L) {
             scheduleDao.insertSchedule(schedule.copy(createdAtUtcMillis = now).toEntity())
         } else {
-            val existing = scheduleDao.getWithSlots(schedule.id)
-            existing?.slots?.mapNotNull { it.eventId }?.forEach { eventId ->
-                calendarRepository.deleteEvent(eventId)
-            }
-            scheduleDao.deleteSlotsForSchedule(schedule.id)
             scheduleDao.updateSchedule(schedule.toEntity())
             schedule.id
         }
@@ -110,6 +107,7 @@ class ScheduleRepository @Inject constructor(
             else -> EventType.STANDARD
         }
 
+        val retainedEventIds = mutableSetOf<Long>()
         val savedSlotEntities = slots.mapNotNull { slot ->
             if (slot.title.isBlank() || slot.daysOfWeek.isEmpty() || !slot.endTime.isAfter(slot.startTime)) {
                 return@mapNotNull null
@@ -127,8 +125,28 @@ class ScheduleRepository @Inject constructor(
             val endLocal = LocalDateTime.of(firstDate, slot.endTime)
             val durationMinutes = Duration.between(slot.startTime, slot.endTime).toMinutes().coerceAtLeast(15L)
 
+            val priorSlot = existingSlotsById[slot.id]
+            val priorEventId = slot.eventId ?: priorSlot?.eventId
+
             val generatedEventId = if (schedule.isActive) {
-                val eventId = calendarRepository.saveEvent(
+                val existingEvent = priorEventId?.let { calendarRepository.getEventById(it) }
+                val targetEvent = if (existingEvent != null) {
+                    existingEvent.copy(
+                        calendarId = calendarId,
+                        colorArgb = schedule.colorArgb,
+                        title = slot.title.trim(),
+                        description = "${schedule.name.trim()} (${schedule.kind.label})",
+                        location = slot.location.trim(),
+                        eventType = eventType,
+                        isAllDay = false,
+                        startLocal = startLocal,
+                        endLocal = endLocal,
+                        zoneId = zone,
+                        rrule = rrule,
+                        durationMinutes = durationMinutes,
+                        recurrenceEndUtcMillis = untilInstant.toEpochMilli(),
+                    )
+                } else {
                     Event(
                         calendarId = calendarId,
                         colorArgb = schedule.colorArgb,
@@ -143,10 +161,12 @@ class ScheduleRepository @Inject constructor(
                         rrule = rrule,
                         durationMinutes = durationMinutes,
                         recurrenceEndUtcMillis = untilInstant.toEpochMilli(),
-                    ),
-                )
-                slot.reminderMinutes?.let { minutes ->
-                    calendarRepository.replaceRemindersForEvent(eventId, listOf(minutes))
+                    )
+                }
+                val eventId = calendarRepository.saveEvent(targetEvent)
+                retainedEventIds += eventId
+                if (existingEvent == null || priorSlot?.reminderMinutes != slot.reminderMinutes) {
+                    calendarRepository.replaceRemindersForEvent(eventId, listOfNotNull(slot.reminderMinutes))
                 }
                 eventId
             } else {
@@ -160,6 +180,16 @@ class ScheduleRepository @Inject constructor(
                 title = slot.title.trim(),
                 location = slot.location.trim(),
             ).toEntity()
+        }
+
+        // Delete events for removed slots or when toggling schedule inactive
+        existingDetails?.slots?.mapNotNull { it.eventId }?.forEach { oldEventId ->
+            if (oldEventId !in retainedEventIds) {
+                calendarRepository.deleteEvent(oldEventId)
+            }
+        }
+        if (schedule.id != 0L) {
+            scheduleDao.deleteSlotsForSchedule(schedule.id)
         }
 
         if (savedSlotEntities.isNotEmpty()) {

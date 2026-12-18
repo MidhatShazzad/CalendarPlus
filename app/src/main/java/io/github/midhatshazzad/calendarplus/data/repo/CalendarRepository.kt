@@ -16,12 +16,17 @@ import io.github.midhatshazzad.calendarplus.domain.model.EventException
 import io.github.midhatshazzad.calendarplus.domain.model.Occurrence
 import io.github.midhatshazzad.calendarplus.domain.model.Reminder
 import io.github.midhatshazzad.calendarplus.domain.recurrence.RecurrenceEngine
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -36,6 +41,7 @@ class CalendarRepository @Inject constructor(
     private val reminderDao: ReminderDao,
     private val recurrenceEngine: RecurrenceEngine,
 ) {
+    private val defaultCalendarMutex = Mutex()
 
     fun observeCalendars(): Flow<List<Calendar>> =
         calendarDao.observeAll().map { list -> list.map { it.toDomain() } }
@@ -62,8 +68,14 @@ class CalendarRepository @Inject constructor(
                 flowOf(emptyList())
             } else {
                 val events = entities.map { it.toDomain() }
-                eventDao.observeExceptionsForEvents(events.map { it.id }).map { exceptionEntities ->
-                    val exceptionsByEvent = exceptionEntities.map { it.toDomain() }.groupBy { it.eventId }
+                val exceptionFlows = events.map { it.id }
+                    .chunked(500)
+                    .map { chunk -> eventDao.observeExceptionsForEvents(chunk) }
+                combine(exceptionFlows) { chunks ->
+                    val exceptionsByEvent = chunks.asSequence()
+                        .flatMap { it.asSequence() }
+                        .map { it.toDomain() }
+                        .groupBy { it.eventId }
                     events.flatMap { event ->
                         recurrenceEngine.expand(
                             event = event,
@@ -82,15 +94,15 @@ class CalendarRepository @Inject constructor(
                     )
                 }
             }
-        }
+        }.flowOn(Dispatchers.Default)
     }
 
-    suspend fun ensureDefaultCalendar(): Long {
+    suspend fun ensureDefaultCalendar(): Long = defaultCalendarMutex.withLock {
         val existing = calendarDao.getAll()
         val default = existing.firstOrNull { it.isDefault } ?: existing.firstOrNull()
-        if (default != null) return default.id
+        if (default != null) return@withLock default.id
 
-        return calendarDao.insert(
+        calendarDao.insert(
             CalendarEntity(
                 name = "Personal",
                 colorArgb = 0xFF3F51B5,
@@ -103,8 +115,13 @@ class CalendarRepository @Inject constructor(
     suspend fun getEventById(eventId: Long): Event? =
         eventDao.getById(eventId)?.toDomain()
 
-    fun searchEvents(query: String): Flow<List<Event>> =
-        eventDao.searchEvents(query).map { list -> list.map { it.toDomain() } }
+    fun searchEvents(query: String): Flow<List<Event>> {
+        val escaped = query
+            .replace("\\", "\\\\")
+            .replace("%", "\\%")
+            .replace("_", "\\_")
+        return eventDao.searchEvents(escaped).map { list -> list.map { it.toDomain() } }
+    }
 
     suspend fun saveEvent(event: Event): Long {
         val now = System.currentTimeMillis()
@@ -145,9 +162,16 @@ class CalendarRepository @Inject constructor(
     suspend fun saveCategory(category: Category): Long =
         categoryDao.insert(category.toEntity())
 
+    suspend fun updateCategory(category: Category) {
+        categoryDao.update(category.toEntity())
+    }
+
     suspend fun deleteCategory(categoryId: Long) {
         categoryDao.deleteById(categoryId)
     }
+
+    suspend fun getExceptionForOccurrence(eventId: Long, originalStartLocal: LocalDateTime): EventException? =
+        eventDao.getException(eventId, originalStartLocal)?.toDomain()
 
     suspend fun saveException(exception: EventException): Long =
         eventDao.upsertException(exception.toEntity())

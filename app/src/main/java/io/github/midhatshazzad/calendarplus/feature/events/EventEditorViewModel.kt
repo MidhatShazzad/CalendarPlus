@@ -6,10 +6,9 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.midhatshazzad.calendarplus.data.repo.CalendarRepository
 import io.github.midhatshazzad.calendarplus.data.repo.ChecklistRepository
-import io.github.midhatshazzad.calendarplus.data.db.ChecklistTemplateEntity
-import io.github.midhatshazzad.calendarplus.data.db.ChecklistItemEntity
-import kotlinx.coroutines.flow.first
 import io.github.midhatshazzad.calendarplus.domain.model.Category
+import io.github.midhatshazzad.calendarplus.domain.model.ChecklistItem
+import io.github.midhatshazzad.calendarplus.domain.model.ChecklistTemplate
 import io.github.midhatshazzad.calendarplus.domain.model.Event
 import io.github.midhatshazzad.calendarplus.domain.model.EventException
 import io.github.midhatshazzad.calendarplus.domain.model.EventType
@@ -18,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -61,12 +61,13 @@ data class EventEditorUiState(
     val selectedReminderMinutes: Set<Int> = emptySet(),
     val isSaving: Boolean = false,
     val titleError: Boolean = false,
+    val timeRangeError: String? = null,
     val isRecurringSeries: Boolean = false,
     val hasOccurrenceContext: Boolean = false,
-    val checklistTitles: List<String> = emptyList(),
-    val checklistTemplates: List<ChecklistTemplateEntity> = emptyList(),
+    val checklistDrafts: List<ChecklistItem> = emptyList(),
+    val checklistItems: List<ChecklistItem> = emptyList(),
+    val checklistTemplates: List<ChecklistTemplate> = emptyList(),
     val completedChecklistIds: Set<Long> = emptySet(),
-    val checklistItems: List<ChecklistItemEntity> = emptyList(),
 )
 
 @HiltViewModel
@@ -112,95 +113,122 @@ class EventEditorViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             val templates = checklistRepository.getTemplates()
-            val existingEvent = argEventId?.let { repository.getEventById(it) }
-            val items = argEventId?.let { checklistRepository.getItems(it) }.orEmpty()
-            val itemEntities = argEventId?.let { checklistRepository.observeItems(it).first() }.orEmpty()
-            val occurrence = (argOccurrenceStart ?: existingEvent?.startLocal ?: existingEvent?.startDate?.atStartOfDay()
-                ?: LocalDateTime.of(formState.value.startDate, formState.value.startTime)).toString()
-            val completed = argEventId?.let { checklistRepository.observeStates(it, occurrence).first() }.orEmpty()
-                .filterValues { it }.keys
-            formState.update {
-                it.copy(
-                    checklistTemplates = templates,
-                    checklistTitles = items,
-                    checklistItems = itemEntities,
-                    completedChecklistIds = completed,
-                )
+            val existing = argEventId?.let { repository.getEventById(it) }
+            if (existing == null) {
+                formState.update { it.copy(checklistTemplates = templates) }
+                return@launch
             }
-        }
-        if (argEventId != null) {
-            viewModelScope.launch {
-                val existing = repository.getEventById(argEventId) ?: return@launch
-                loadedEvent = existing
-                val preset = RecurrencePreset.entries.firstOrNull { it.rrule == existing.rrule }
-                    ?: RecurrencePreset.NONE
-                val occStart = argOccurrenceStart
-                val startD = occStart?.toLocalDate()
-                    ?: existing.startDate
-                    ?: existing.startLocal?.toLocalDate()
-                    ?: argInitialDate
-                val endD = if (occStart != null && existing.isAllDay && existing.startDate != null && existing.endDate != null) {
+            loadedEvent = existing
+            val occStart = argOccurrenceStart
+            val exception = occStart?.let { repository.getExceptionForOccurrence(existing.id, it) }
+            val items = checklistRepository.getItems(existing.id)
+            val occurrenceKey = (occStart ?: existing.startLocal ?: existing.startDate?.atStartOfDay()
+                ?: LocalDateTime.of(formState.value.startDate, formState.value.startTime)).toString()
+            val completed = checklistRepository.observeStates(existing.id, occurrenceKey).first()
+                .filterValues { it }.keys
+            val reminders = repository.getRemindersForEvent(existing.id)
+
+            val preset = RecurrencePreset.entries.firstOrNull { it.rrule == existing.rrule }
+                ?: RecurrencePreset.NONE
+            val startD = exception?.overrideStartDate
+                ?: exception?.overrideStartLocal?.toLocalDate()
+                ?: occStart?.toLocalDate()
+                ?: existing.startDate
+                ?: existing.startLocal?.toLocalDate()
+                ?: argInitialDate
+            val endD = when {
+                exception?.overrideEndDate != null -> exception.overrideEndDate
+                exception?.overrideEndLocal != null -> exception.overrideEndLocal.toLocalDate()
+                occStart != null && existing.isAllDay && existing.startDate != null && existing.endDate != null -> {
                     val days = Duration.between(existing.startDate.atStartOfDay(), existing.endDate.atStartOfDay()).toDays()
                     startD.plusDays(days)
-                } else if (occStart != null) {
-                    startD
-                } else {
-                    existing.endDate ?: existing.endLocal?.toLocalDate() ?: startD
                 }
-                val startT = occStart?.toLocalTime() ?: existing.startLocal?.toLocalTime() ?: LocalTime.of(9, 0)
-                val endT = existing.durationMinutes?.let { startT.plusMinutes(it) }
-                    ?: existing.endLocal?.toLocalTime()
-                    ?: startT.plusHours(1)
+                occStart != null -> startD
+                else -> existing.endDate ?: existing.endLocal?.toLocalDate() ?: startD
+            }
+            val startT = exception?.overrideStartLocal?.toLocalTime()
+                ?: occStart?.toLocalTime()
+                ?: existing.startLocal?.toLocalTime()
+                ?: LocalTime.of(9, 0)
+            val endT = exception?.overrideEndLocal?.toLocalTime()
+                ?: existing.durationMinutes?.let { startT.plusMinutes(it) }
+                ?: existing.endLocal?.toLocalTime()
+                ?: startT.plusHours(1)
 
-                val reminders = repository.getRemindersForEvent(argEventId)
-
-                formState.update {
-                    it.copy(
-                        eventId = existing.id,
-                        title = existing.title,
-                        description = existing.description,
-                        location = existing.location,
-                        eventType = existing.eventType,
-                        isAllDay = existing.isAllDay,
-                        startDate = startD,
-                        endDate = endD,
-                        startTime = startT,
-                        endTime = endT,
-                        categoryId = existing.categoryId,
-                        colorArgb = existing.colorArgb,
-                        recurrencePreset = preset,
-                        selectedReminderMinutes = reminders.map { r -> r.minutesBefore }.toSet(),
-                        isRecurringSeries = existing.isRecurring,
-                    )
-                }
+            formState.update {
+                it.copy(
+                    eventId = existing.id,
+                    title = exception?.overrideTitle ?: existing.title,
+                    description = exception?.overrideDescription ?: existing.description,
+                    location = exception?.overrideLocation ?: existing.location,
+                    eventType = existing.eventType,
+                    isAllDay = existing.isAllDay,
+                    startDate = startD,
+                    endDate = endD,
+                    startTime = startT,
+                    endTime = endT,
+                    categoryId = exception?.overrideCategoryId ?: existing.categoryId,
+                    colorArgb = exception?.overrideColorArgb ?: existing.colorArgb,
+                    recurrencePreset = preset,
+                    selectedReminderMinutes = reminders.map { r -> r.minutesBefore }.toSet(),
+                    isRecurringSeries = existing.isRecurring,
+                    checklistTemplates = templates,
+                    checklistItems = items,
+                    checklistDrafts = items,
+                    completedChecklistIds = completed,
+                )
             }
         }
     }
 
     fun updateChecklistTitle(index: Int, title: String) = formState.update { state ->
-        state.copy(checklistTitles = state.checklistTitles.mapIndexed { i, old -> if (i == index) title else old })
+        state.copy(
+            checklistDrafts = state.checklistDrafts.mapIndexed { i, old ->
+                if (i == index) old.copy(title = title) else old
+            },
+        )
     }
-    fun addChecklistItem() = formState.update { it.copy(checklistTitles = it.checklistTitles + "") }
-    fun removeChecklistItem(index: Int) = formState.update { it.copy(checklistTitles = it.checklistTitles.filterIndexed { i, _ -> i != index }) }
+
+    fun addChecklistItem() = formState.update { state ->
+        val nextPos = state.checklistDrafts.size
+        val item = ChecklistItem(id = 0L, eventId = state.eventId ?: 0L, title = "", position = nextPos)
+        state.copy(checklistDrafts = state.checklistDrafts + item)
+    }
+
+    fun removeChecklistItem(index: Int) = formState.update { state ->
+        state.copy(checklistDrafts = state.checklistDrafts.filterIndexed { i, _ -> i != index })
+    }
+
     fun applyChecklistTemplate(templateId: Long) {
         viewModelScope.launch {
             val titles = checklistRepository.templateItems(templateId)
-            formState.update { it.copy(checklistTitles = titles) }
+            val eventId = formState.value.eventId ?: 0L
+            formState.update { state ->
+                state.copy(
+                    checklistDrafts = titles.mapIndexed { idx, title ->
+                        ChecklistItem(id = 0L, eventId = eventId, title = title, position = idx)
+                    },
+                )
+            }
         }
     }
+
     fun saveChecklistTemplate(name: String) {
         viewModelScope.launch {
-            checklistRepository.saveTemplate(name, formState.value.checklistTitles)
+            checklistRepository.saveTemplate(name, formState.value.checklistDrafts.map { it.title })
             formState.update { it.copy(checklistTemplates = checklistRepository.getTemplates()) }
         }
     }
+
     fun deleteChecklistTemplate(templateId: Long) {
         viewModelScope.launch {
             checklistRepository.deleteTemplate(templateId)
             formState.update { it.copy(checklistTemplates = checklistRepository.getTemplates()) }
         }
     }
+
     fun toggleChecklistItem(itemId: Long, complete: Boolean) {
+        if (itemId <= 0L) return
         val occurrence = (argOccurrenceStart ?: LocalDateTime.of(formState.value.startDate, formState.value.startTime)).toString()
         viewModelScope.launch {
             checklistRepository.setComplete(itemId, occurrence, complete)
@@ -213,17 +241,20 @@ class EventEditorViewModel @Inject constructor(
     fun updateTitle(value: String) = formState.update { it.copy(title = value, titleError = false) }
     fun updateDescription(value: String) = formState.update { it.copy(description = value) }
     fun updateLocation(value: String) = formState.update { it.copy(location = value) }
+
     fun updateIsAllDay(value: Boolean) = formState.update {
         if (value) {
             it.copy(
                 isAllDay = true,
                 startTime = LocalTime.MIDNIGHT,
                 endTime = LocalTime.of(23, 59),
+                timeRangeError = null,
             )
         } else {
-            it.copy(isAllDay = false)
+            it.copy(isAllDay = false, timeRangeError = null)
         }
     }
+
     fun updateEventType(type: EventType) = formState.update {
         val isAnnualAllDay = type == EventType.BIRTHDAY || type == EventType.ANNIVERSARY
         if (isAnnualAllDay) {
@@ -232,6 +263,7 @@ class EventEditorViewModel @Inject constructor(
                 isAllDay = true,
                 startTime = LocalTime.MIDNIGHT,
                 endTime = LocalTime.of(23, 59),
+                timeRangeError = null,
                 recurrencePreset = if (it.eventId == null && it.recurrencePreset == RecurrencePreset.NONE) {
                     RecurrencePreset.YEARLY
                 } else {
@@ -242,26 +274,31 @@ class EventEditorViewModel @Inject constructor(
             it.copy(eventType = type)
         }
     }
+
     fun updateStartDate(value: LocalDate) = formState.update {
         val end = if (it.endDate.isBefore(value)) value else it.endDate
-        it.copy(startDate = value, endDate = end)
+        it.copy(startDate = value, endDate = end, timeRangeError = null)
     }
+
     fun updateEndDate(value: LocalDate) = formState.update {
         val clamped = if (value.isBefore(it.startDate)) it.startDate else value
-        it.copy(endDate = clamped)
+        it.copy(endDate = clamped, timeRangeError = null)
     }
+
     fun updateStartTime(value: LocalTime) = formState.update {
         val end = if (it.startDate == it.endDate && !it.endTime.isAfter(value)) {
             value.plusHours(1)
         } else {
             it.endTime
         }
-        it.copy(startTime = value, endTime = end)
+        it.copy(startTime = value, endTime = end, timeRangeError = null)
     }
-    fun updateEndTime(value: LocalTime) = formState.update { it.copy(endTime = value) }
+
+    fun updateEndTime(value: LocalTime) = formState.update { it.copy(endTime = value, timeRangeError = null) }
     fun updateCategoryId(value: Long?) = formState.update { it.copy(categoryId = value) }
     fun updateColorArgb(value: Long?) = formState.update { it.copy(colorArgb = value) }
     fun updateRecurrence(value: RecurrencePreset) = formState.update { it.copy(recurrencePreset = value) }
+
     fun toggleReminderMinutes(minutes: Int) = formState.update {
         val next = if (minutes in it.selectedReminderMinutes) {
             it.selectedReminderMinutes - minutes
@@ -270,13 +307,17 @@ class EventEditorViewModel @Inject constructor(
         }
         it.copy(selectedReminderMinutes = next)
     }
+
     fun addCustomReminderMinutes(minutes: Int) = formState.update {
         it.copy(selectedReminderMinutes = it.selectedReminderMinutes + minutes.coerceAtLeast(0))
     }
 
     fun validate(): Boolean {
-        if (formState.value.title.isBlank()) {
-            formState.update { it.copy(titleError = true) }
+        val state = formState.value
+        val titleInvalid = state.title.isBlank()
+        val timeError = validateEventRange(state)
+        if (titleInvalid || timeError != null) {
+            formState.update { it.copy(titleError = titleInvalid, timeRangeError = timeError) }
             return false
         }
         return true
@@ -298,11 +339,13 @@ class EventEditorViewModel @Inject constructor(
             val startLocal = LocalDateTime.of(current.startDate, current.startTime)
             val endLocal = LocalDateTime.of(current.endDate, current.endTime)
             val durationMinutes = Duration.between(startLocal, endLocal).toMinutes().coerceAtLeast(15L)
-            var checklistEventId = existing?.id ?: current.eventId
+            var checklistEventId: Long? = existing?.id ?: current.eventId
+            var saveChecklist = true
 
             if (existing != null && existing.isRecurring && occStart != null) {
                 when (scope) {
                     RecurrenceEditScope.THIS_OCCURRENCE -> {
+                        saveChecklist = false
                         repository.saveException(
                             EventException(
                                 eventId = existing.id,
@@ -356,10 +399,17 @@ class EventEditorViewModel @Inject constructor(
                 repository.replaceRemindersForEvent(savedId, current.selectedReminderMinutes.toList())
             }
 
-            val existingChecklistTitles = current.checklistItems.map { it.title }
-            if (current.checklistTitles.map(String::trim).filter(String::isNotEmpty) != existingChecklistTitles) {
-                checklistEventId?.let { checklistRepository.saveItems(it, current.checklistTitles) }
+            if (saveChecklist && checklistEventId != null) {
+                val normalizedDrafts = if (checklistEventId != current.eventId) {
+                    current.checklistDrafts.map { it.copy(id = 0L, eventId = checklistEventId) }
+                } else {
+                    current.checklistDrafts
+                }
+                if (normalizedDrafts != current.checklistItems || checklistEventId != current.eventId) {
+                    checklistRepository.saveItems(checklistEventId, normalizedDrafts)
+                }
             }
+
             reminderScheduler.scheduleNext()
             formState.update { it.copy(isSaving = false) }
             onSaved()
@@ -427,4 +477,22 @@ class EventEditorViewModel @Inject constructor(
         durationMinutes = if (state.isAllDay) null else durationMinutes,
         createdAtUtcMillis = createdAt,
     )
+
+    companion object {
+        fun validateEventRange(state: EventEditorUiState): String? = if (state.isAllDay) {
+            if (state.endDate.isBefore(state.startDate)) {
+                "End date cannot be before start date"
+            } else {
+                null
+            }
+        } else {
+            val start = LocalDateTime.of(state.startDate, state.startTime)
+            val end = LocalDateTime.of(state.endDate, state.endTime)
+            if (!end.isAfter(start)) {
+                "End time must be after start time"
+            } else {
+                null
+            }
+        }
+    }
 }

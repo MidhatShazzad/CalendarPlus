@@ -57,17 +57,6 @@ abstract class CalendarDatabase : RoomDatabase() {
             }
         }
 
-        val MIGRATION_4_5 = object : Migration(4, 5) {
-            override suspend fun migrate(connection: SQLiteConnection) {
-                connection.execSQL("CREATE TABLE IF NOT EXISTS checklist_items (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, eventId INTEGER NOT NULL, title TEXT NOT NULL, position INTEGER NOT NULL, FOREIGN KEY(eventId) REFERENCES events(id) ON DELETE CASCADE)")
-                connection.execSQL("CREATE INDEX IF NOT EXISTS index_checklist_items_eventId ON checklist_items(eventId)")
-                connection.execSQL("CREATE TABLE IF NOT EXISTS checklist_item_states (checklistItemId INTEGER NOT NULL, occurrenceStartLocal TEXT NOT NULL, isComplete INTEGER NOT NULL, PRIMARY KEY(checklistItemId, occurrenceStartLocal), FOREIGN KEY(checklistItemId) REFERENCES checklist_items(id) ON DELETE CASCADE)")
-                connection.execSQL("CREATE TABLE IF NOT EXISTS checklist_templates (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL)")
-                connection.execSQL("CREATE TABLE IF NOT EXISTS checklist_template_items (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, templateId INTEGER NOT NULL, title TEXT NOT NULL, position INTEGER NOT NULL, FOREIGN KEY(templateId) REFERENCES checklist_templates(id) ON DELETE CASCADE)")
-                connection.execSQL("CREATE INDEX IF NOT EXISTS index_checklist_template_items_templateId ON checklist_template_items(templateId)")
-            }
-        }
-
         val MIGRATION_3_4 = object : Migration(3, 4) {
             override suspend fun migrate(connection: SQLiteConnection) {
                 connection.execSQL(
@@ -103,6 +92,17 @@ abstract class CalendarDatabase : RoomDatabase() {
                 )
                 connection.execSQL("CREATE INDEX IF NOT EXISTS `index_routine_slots_scheduleId` ON `routine_slots` (`scheduleId`)")
                 connection.execSQL("CREATE INDEX IF NOT EXISTS `index_routine_slots_eventId` ON `routine_slots` (`eventId`)")
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("CREATE TABLE IF NOT EXISTS checklist_items (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, eventId INTEGER NOT NULL, title TEXT NOT NULL, position INTEGER NOT NULL, FOREIGN KEY(eventId) REFERENCES events(id) ON DELETE CASCADE)")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_checklist_items_eventId ON checklist_items(eventId)")
+                connection.execSQL("CREATE TABLE IF NOT EXISTS checklist_item_states (checklistItemId INTEGER NOT NULL, occurrenceStartLocal TEXT NOT NULL, isComplete INTEGER NOT NULL, PRIMARY KEY(checklistItemId, occurrenceStartLocal), FOREIGN KEY(checklistItemId) REFERENCES checklist_items(id) ON DELETE CASCADE)")
+                connection.execSQL("CREATE TABLE IF NOT EXISTS checklist_templates (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL)")
+                connection.execSQL("CREATE TABLE IF NOT EXISTS checklist_template_items (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, templateId INTEGER NOT NULL, title TEXT NOT NULL, position INTEGER NOT NULL, FOREIGN KEY(templateId) REFERENCES checklist_templates(id) ON DELETE CASCADE)")
+                connection.execSQL("CREATE INDEX IF NOT EXISTS index_checklist_template_items_templateId ON checklist_template_items(templateId)")
             }
         }
     }

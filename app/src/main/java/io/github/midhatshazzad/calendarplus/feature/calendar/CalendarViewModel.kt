@@ -3,6 +3,7 @@ package io.github.midhatshazzad.calendarplus.feature.calendar
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import io.github.midhatshazzad.calendarplus.core.time.DateTicker
 import io.github.midhatshazzad.calendarplus.data.repo.CalendarRepository
 import io.github.midhatshazzad.calendarplus.domain.model.Category
 import io.github.midhatshazzad.calendarplus.domain.model.Occurrence
@@ -29,6 +30,7 @@ enum class CalendarViewMode {
 
 data class CalendarUiState(
     val viewMode: CalendarViewMode = CalendarViewMode.MONTH,
+    val today: LocalDate = LocalDate.now(),
     val selectedDate: LocalDate = LocalDate.now(),
     val visibleMonth: YearMonth = YearMonth.from(LocalDate.now()),
     val occurrencesByDate: Map<LocalDate, List<Occurrence>> = emptyMap(),
@@ -38,6 +40,7 @@ data class CalendarUiState(
 @HiltViewModel
 class CalendarViewModel @Inject constructor(
     private val repository: CalendarRepository,
+    dateTicker: DateTicker,
 ) : ViewModel() {
 
     private val viewMode = MutableStateFlow(CalendarViewMode.MONTH)
@@ -75,11 +78,12 @@ class CalendarViewModel @Inject constructor(
         viewMode,
         selectedDate,
         visibleMonth,
-        occurrencesFlow,
-        repository.observeCategories(),
-    ) { mode, date, month, occMap, categories ->
+        dateTicker.currentDate,
+        combine(occurrencesFlow, repository.observeCategories(), ::Pair),
+    ) { mode, date, month, today, (occMap, categories) ->
         CalendarUiState(
             viewMode = mode,
+            today = today,
             selectedDate = date,
             visibleMonth = month,
             occurrencesByDate = occMap,

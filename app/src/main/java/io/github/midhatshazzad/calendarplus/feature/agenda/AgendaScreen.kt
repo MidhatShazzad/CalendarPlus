@@ -41,7 +41,7 @@ fun AgendaScreen(
     viewModel: AgendaViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val today = LocalDate.now()
+    val today = state.today
 
     Column(modifier = modifier.fillMaxSize()) {
         Row(

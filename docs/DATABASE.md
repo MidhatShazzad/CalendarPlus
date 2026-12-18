@@ -39,10 +39,10 @@ routine_schedules 1───* routine_slots ──0..1 events (ON DELETE SET NUL
 
 | Migration | Schema Change | Status |
 |---|---|---|
-| `1 → 2` | Added `events.colorArgb` and `event_exceptions.overrideColorArgb` | Implemented; **migration test pending (Phase 2)** |
-| `2 → 3` | Created `reminders` table + `index_reminders_eventId` | Implemented; **migration test pending (Phase 2)** |
-| `3 → 4` | Created `routine_schedules`, `routine_slots`, and indices | Implemented; **migration test pending (Phase 2)** |
-| `4 → 5` | Created `checklist_items`, `checklist_item_states`, `checklist_templates`, `checklist_template_items` | Implemented; **migration test pending (Phase 2)** |
+| `1 → 2` | Added `events.colorArgb` and `event_exceptions.overrideColorArgb` | Implemented & verified (`CalendarDatabaseTest.migrate_1To5_preservesDataAndValidatesSchema`) |
+| `2 → 3` | Created `reminders` table + `index_reminders_eventId` | Implemented & verified (`CalendarDatabaseTest.migrate_1To5_preservesDataAndValidatesSchema`) |
+| `3 → 4` | Created `routine_schedules`, `routine_slots`, and indices | Implemented & verified (`CalendarDatabaseTest.migrate_1To5_preservesDataAndValidatesSchema`) |
+| `4 → 5` | Created `checklist_items`, `checklist_item_states`, `checklist_templates`, `checklist_template_items` | Implemented & verified (`CalendarDatabaseTest.migrate_1To5_preservesDataAndValidatesSchema`) |
 
 ## Preferences (Non-SQLite)
 - `AppPreferences` currently uses `SharedPreferences` (`"calendar_plus_prefs"`) for `agenda_notification_enabled` (planned migration to DataStore if settings expand).

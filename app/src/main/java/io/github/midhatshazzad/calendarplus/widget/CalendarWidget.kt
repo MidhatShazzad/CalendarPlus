@@ -44,32 +44,19 @@ import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
+private val monthAbbrevFormatter = DateTimeFormatter.ofPattern("MMM")
+
 data class WidgetAgendaItem(
     val title: String,
     val subtitle: String,
-    val location: String,
     val accentColor: Color?,
 )
 
 data class CalendarWidgetData(
     val today: LocalDate,
-    val todayRemainingCount: Int,
     val todayItems: List<WidgetAgendaItem>,
     val weeklyItems: List<WidgetAgendaItem>,
-    val detailedItems: List<WidgetAgendaItem>,
 )
-
-/**
- * Resolves the widget surface background. Extracted so future updates can swap in
- * weather-driven translucent backgrounds without changing widget layouts.
- */
-private object WidgetSurfaceStyle {
-    val translucentGrey = Color(0xCC2B2D30)
-    val cardOverlay = Color(0x33FFFFFF)
-    val primaryText = Color(0xFFF5F5F7)
-    val secondaryText = Color(0xFFB8BDC4)
-    val defaultAccent = Color(0xFF7AB8FF)
-}
 
 open class CalendarWidget : GlanceAppWidget() {
 
@@ -82,6 +69,8 @@ open class CalendarWidget : GlanceAppWidget() {
     override val sizeMode: SizeMode = SizeMode.Responsive(
         setOf(SIZE_5X1, SIZE_5X2),
     )
+
+    protected open fun isCompactLayout(size: DpSize): Boolean = size.height < 100.dp
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         val entryPoint = EntryPointAccessors.fromApplication(context, WidgetEntryPoint::class.java)
@@ -120,7 +109,6 @@ open class CalendarWidget : GlanceAppWidget() {
             return WidgetAgendaItem(
                 title = title,
                 subtitle = "$datePart$timePart",
-                location = location,
                 accentColor = colorLong?.let { Color(it) },
             )
         }
@@ -132,19 +120,17 @@ open class CalendarWidget : GlanceAppWidget() {
 
         val data = CalendarWidgetData(
             today = today,
-            todayRemainingCount = todayOccs.size,
             todayItems = todayOccs.take(2).map { it.toWidgetItem(includeDate = false) },
             weeklyItems = remainingUpcoming
                 .filter { occ -> (occ.startDate ?: occ.startZoned?.toLocalDate() ?: today).isAfter(today) }
                 .take(3)
                 .map { it.toWidgetItem(includeDate = true) },
-            detailedItems = remainingUpcoming.take(4).map { it.toWidgetItem(includeDate = true) },
         )
 
         provideContent {
             GlanceTheme {
                 val size = LocalSize.current
-                if (size.height < 100.dp) {
+                if (isCompactLayout(size)) {
                     Widget5x1(data)
                 } else {
                     Widget5x2(data)
@@ -154,7 +140,6 @@ open class CalendarWidget : GlanceAppWidget() {
     }
 
     companion object {
-        // 5 tiles horizontal x 1 tile vertical, and 5 tiles horizontal x 2 tiles vertical
         private val SIZE_5X1 = DpSize(250.dp, 40.dp)
         private val SIZE_5X2 = DpSize(250.dp, 100.dp)
 
@@ -163,12 +148,6 @@ open class CalendarWidget : GlanceAppWidget() {
     }
 }
 
-/**
- * 5x1 widget:
- * - Leftmost 1 tile: Day number on top of Month abbreviation
- * - Next 2 tiles: Today's event #1
- * - Rightmost 2 tiles: Today's event #2 (or remaining indicator / empty message)
- */
 @Composable
 private fun Widget5x1(data: CalendarWidgetData) {
     val contentWidth = (LocalSize.current.width - 16.dp).coerceAtLeast(200.dp)
@@ -177,13 +156,12 @@ private fun Widget5x1(data: CalendarWidgetData) {
     Row(
         modifier = GlanceModifier
             .fillMaxSize()
-            .background(WidgetSurfaceStyle.translucentGrey)
+            .background(GlanceTheme.colors.surface)
             .cornerRadius(16.dp)
             .clickable(actionStartActivity<MainActivity>())
             .padding(horizontal = 8.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Tile 1 (1/5 width): Day number over Month
         Column(
             modifier = GlanceModifier
                 .width(dateTileWidth)
@@ -194,15 +172,15 @@ private fun Widget5x1(data: CalendarWidgetData) {
             Text(
                 text = data.today.dayOfMonth.toString(),
                 style = TextStyle(
-                    color = ColorProvider(WidgetSurfaceStyle.primaryText),
+                    color = GlanceTheme.colors.onSurface,
                     fontSize = 20.sp,
                     fontWeight = FontWeight.Bold,
                 ),
             )
             Text(
-                text = data.today.format(DateTimeFormatter.ofPattern("MMM")).uppercase(),
+                text = data.today.format(monthAbbrevFormatter).uppercase(),
                 style = TextStyle(
-                    color = ColorProvider(WidgetSurfaceStyle.defaultAccent),
+                    color = GlanceTheme.colors.primary,
                     fontSize = 10.sp,
                     fontWeight = FontWeight.Bold,
                 ),
@@ -210,7 +188,6 @@ private fun Widget5x1(data: CalendarWidgetData) {
         }
 
         if (data.todayItems.isEmpty()) {
-            // Tiles 2..5: Clear schedule message
             Box(
                 modifier = GlanceModifier
                     .defaultWeight()
@@ -222,13 +199,12 @@ private fun Widget5x1(data: CalendarWidgetData) {
                     text = "No events remaining today",
                     maxLines = 1,
                     style = TextStyle(
-                        color = ColorProvider(WidgetSurfaceStyle.secondaryText),
+                        color = GlanceTheme.colors.onSurfaceVariant,
                         fontSize = 12.sp,
                     ),
                 )
             }
         } else {
-            // Tiles 2..3: First event (2 tiles wide)
             Box(
                 modifier = GlanceModifier
                     .defaultWeight()
@@ -238,7 +214,6 @@ private fun Widget5x1(data: CalendarWidgetData) {
                 CompactEventSlot(item = data.todayItems[0])
             }
 
-            // Tiles 4..5: Second event (2 tiles wide) or clear indicator
             Box(
                 modifier = GlanceModifier
                     .defaultWeight()
@@ -251,7 +226,7 @@ private fun Widget5x1(data: CalendarWidgetData) {
                     Box(
                         modifier = GlanceModifier
                             .fillMaxSize()
-                            .background(WidgetSurfaceStyle.cardOverlay)
+                            .background(GlanceTheme.colors.secondaryContainer)
                             .cornerRadius(10.dp)
                             .padding(horizontal = 8.dp),
                         contentAlignment = Alignment.CenterStart,
@@ -260,7 +235,7 @@ private fun Widget5x1(data: CalendarWidgetData) {
                             text = "Clear after",
                             maxLines = 1,
                             style = TextStyle(
-                                color = ColorProvider(WidgetSurfaceStyle.secondaryText),
+                                color = GlanceTheme.colors.onSurfaceVariant,
                                 fontSize = 11.sp,
                             ),
                         )
@@ -273,11 +248,11 @@ private fun Widget5x1(data: CalendarWidgetData) {
 
 @Composable
 private fun CompactEventSlot(item: WidgetAgendaItem) {
-    val barColor = item.accentColor ?: WidgetSurfaceStyle.defaultAccent
+    val barColorProvider = item.accentColor?.let { ColorProvider(it) } ?: GlanceTheme.colors.primary
     Row(
         modifier = GlanceModifier
             .fillMaxSize()
-            .background(WidgetSurfaceStyle.cardOverlay)
+            .background(GlanceTheme.colors.secondaryContainer)
             .cornerRadius(10.dp)
             .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -287,7 +262,7 @@ private fun CompactEventSlot(item: WidgetAgendaItem) {
                 .width(3.dp)
                 .fillMaxHeight()
                 .cornerRadius(2.dp)
-                .background(barColor),
+                .background(barColorProvider),
         ) {}
         Spacer(modifier = GlanceModifier.width(6.dp))
         Column(modifier = GlanceModifier.defaultWeight()) {
@@ -295,7 +270,7 @@ private fun CompactEventSlot(item: WidgetAgendaItem) {
                 text = item.title,
                 maxLines = 1,
                 style = TextStyle(
-                    color = ColorProvider(WidgetSurfaceStyle.primaryText),
+                    color = GlanceTheme.colors.onSurface,
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                 ),
@@ -304,7 +279,7 @@ private fun CompactEventSlot(item: WidgetAgendaItem) {
                 text = item.subtitle,
                 maxLines = 1,
                 style = TextStyle(
-                    color = ColorProvider(WidgetSurfaceStyle.secondaryText),
+                    color = GlanceTheme.colors.onSurfaceVariant,
                     fontSize = 10.sp,
                 ),
             )
@@ -312,15 +287,12 @@ private fun CompactEventSlot(item: WidgetAgendaItem) {
     }
 }
 
-/**
- * 5x2 widget: today's agenda in the first row and the upcoming week in the second.
- */
 @Composable
 private fun Widget5x2(data: CalendarWidgetData) {
     Column(
         modifier = GlanceModifier
             .fillMaxSize()
-            .background(WidgetSurfaceStyle.translucentGrey)
+            .background(GlanceTheme.colors.surface)
             .cornerRadius(16.dp)
             .clickable(actionStartActivity<MainActivity>())
             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -333,7 +305,7 @@ private fun Widget5x2(data: CalendarWidgetData) {
             Text(
                 text = "TODAY",
                 style = TextStyle(
-                    color = ColorProvider(WidgetSurfaceStyle.defaultAccent),
+                    color = GlanceTheme.colors.primary,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                 ),
@@ -343,13 +315,13 @@ private fun Widget5x2(data: CalendarWidgetData) {
                     .ifBlank { "No more events today" },
                 maxLines = 2,
                 style = TextStyle(
-                    color = ColorProvider(WidgetSurfaceStyle.primaryText),
+                    color = GlanceTheme.colors.onSurface,
                     fontSize = 11.sp,
                 ),
             )
         }
         Box(
-            modifier = GlanceModifier.fillMaxWidth().height(1.dp).background(WidgetSurfaceStyle.cardOverlay),
+            modifier = GlanceModifier.fillMaxWidth().height(1.dp).background(GlanceTheme.colors.outline),
         ) {}
         Row(
             modifier = GlanceModifier.defaultWeight().fillMaxWidth(),
@@ -359,7 +331,7 @@ private fun Widget5x2(data: CalendarWidgetData) {
                 text = "WEEK",
                 modifier = GlanceModifier.width(42.dp),
                 style = TextStyle(
-                    color = ColorProvider(WidgetSurfaceStyle.defaultAccent),
+                    color = GlanceTheme.colors.primary,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                 ),
@@ -368,7 +340,7 @@ private fun Widget5x2(data: CalendarWidgetData) {
                 Text(
                     text = "No more events this week",
                     style = TextStyle(
-                        color = ColorProvider(WidgetSurfaceStyle.secondaryText),
+                        color = GlanceTheme.colors.onSurfaceVariant,
                         fontSize = 11.sp,
                     ),
                 )
@@ -382,7 +354,7 @@ private fun Widget5x2(data: CalendarWidgetData) {
                             text = item.subtitle.substringBefore(" · ").uppercase(),
                             maxLines = 1,
                             style = TextStyle(
-                                color = ColorProvider(WidgetSurfaceStyle.secondaryText),
+                                color = GlanceTheme.colors.onSurfaceVariant,
                                 fontSize = 8.sp,
                             ),
                         )
@@ -390,7 +362,7 @@ private fun Widget5x2(data: CalendarWidgetData) {
                             text = item.title,
                             maxLines = 1,
                             style = TextStyle(
-                                color = ColorProvider(WidgetSurfaceStyle.primaryText),
+                                color = GlanceTheme.colors.onSurface,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Medium,
                             ),
@@ -398,48 +370,6 @@ private fun Widget5x2(data: CalendarWidgetData) {
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun DetailedEventRow(item: WidgetAgendaItem) {
-    val barColor = item.accentColor ?: WidgetSurfaceStyle.defaultAccent
-    Row(
-        modifier = GlanceModifier
-            .fillMaxWidth()
-            .background(WidgetSurfaceStyle.cardOverlay)
-            .cornerRadius(8.dp)
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = GlanceModifier
-                .width(3.dp)
-                .height(22.dp)
-                .cornerRadius(2.dp)
-                .background(barColor),
-        ) {}
-        Spacer(modifier = GlanceModifier.width(8.dp))
-        Column(modifier = GlanceModifier.defaultWeight()) {
-            Text(
-                text = item.title,
-                maxLines = 1,
-                style = TextStyle(
-                    color = ColorProvider(WidgetSurfaceStyle.primaryText),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                ),
-            )
-            val detail = if (item.location.isNotBlank()) "${item.subtitle} · ${item.location}" else item.subtitle
-            Text(
-                text = detail,
-                maxLines = 1,
-                style = TextStyle(
-                    color = ColorProvider(WidgetSurfaceStyle.secondaryText),
-                    fontSize = 10.sp,
-                ),
-            )
         }
     }
 }

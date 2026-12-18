@@ -13,6 +13,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.Month
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.ZonedDateTime
 import java.time.temporal.ChronoUnit
 import java.util.TimeZone
@@ -134,7 +135,7 @@ class RecurrenceEngine @Inject constructor() {
         val visitedExceptionStarts = mutableSetOf<LocalDateTime>()
         val results = mutableListOf<Occurrence>()
 
-        val rule = RecurrenceRule(rruleStr)
+        val rule = parseRuleOrNull(rruleStr) ?: return emptyList()
         val iterator = rule.iterator(dtStartLocal.toRfcDateTime(zone))
 
         var iterations = 0
@@ -148,7 +149,13 @@ class RecurrenceEngine @Inject constructor() {
                 break
             }
 
+            // Skip past occurrences that end well before the query window (excluding exceptions handled below)
+            val occEndZoned = origStartZoned.plusMinutes(durationMinutes)
             val ex = exceptionsByOrig[origLocal]
+            if (ex == null && !occEndZoned.isAfter(rangeStartZoned)) {
+                continue
+            }
+
             if (ex != null) {
                 visitedExceptionStarts.add(origLocal)
                 if (ex.isCancelled) continue
@@ -157,10 +164,7 @@ class RecurrenceEngine @Inject constructor() {
                     results.add(occ)
                 }
             } else {
-                val occEndZoned = origStartZoned.plusMinutes(durationMinutes)
-                if (TimeUtils.overlapsTimedRange(origStartZoned, occEndZoned, rangeStartZoned, rangeEndZoned)) {
-                    results.add(buildTimedOccurrence(event, origLocal, zone, durationMinutes, null))
-                }
+                results.add(buildTimedOccurrence(event, origLocal, zone, durationMinutes, null))
             }
         }
 
@@ -193,7 +197,7 @@ class RecurrenceEngine @Inject constructor() {
         val visitedExceptionStarts = mutableSetOf<LocalDateTime>()
         val results = mutableListOf<Occurrence>()
 
-        val rule = RecurrenceRule(rruleStr)
+        val rule = parseRuleOrNull(rruleStr) ?: return emptyList()
         val isLeapBirthday = (event.eventType == EventType.BIRTHDAY || event.eventType == EventType.ANNIVERSARY) &&
             startDate.month == Month.FEBRUARY &&
             startDate.dayOfMonth == 29 &&
@@ -273,21 +277,25 @@ class RecurrenceEngine @Inject constructor() {
         newSeriesTemplate: Event,
     ): SeriesSplitResult {
         val zone = parent.zoneId ?: ZoneId.systemDefault()
-        val untilInstant = if (parent.isAllDay) {
-            splitPointLocal.toLocalDate().atStartOfDay(zone).minusSeconds(1).toInstant()
+        val (untilParam, endUtcMillis) = if (parent.isAllDay) {
+            // All-day rules use floating DATE values (no timezone); UNTIL must match DATE format.
+            val lastOldDate = splitPointLocal.toLocalDate().minusDays(1)
+            val endMillis = lastOldDate.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli() - 1L
+            TimeUtils.formatRfc5545DateUntil(lastOldDate) to endMillis
         } else {
-            splitPointLocal.atZone(zone).minusSeconds(1).toInstant()
+            val untilInstant = splitPointLocal.atZone(zone).minusSeconds(1).toInstant()
+            TimeUtils.formatRfc5545UtcUntil(untilInstant) to untilInstant.toEpochMilli()
         }
 
         val updatedRrule = parent.rrule?.let { raw ->
             val parts = raw.split(";")
                 .filter { !it.startsWith("UNTIL=", ignoreCase = true) && !it.startsWith("COUNT=", ignoreCase = true) }
-            (parts + "UNTIL=${TimeUtils.formatRfc5545UtcUntil(untilInstant)}").joinToString(";")
+            (parts + "UNTIL=$untilParam").joinToString(";")
         }
 
         val updatedParent = parent.copy(
             rrule = updatedRrule,
-            recurrenceEndUtcMillis = untilInstant.toEpochMilli(),
+            recurrenceEndUtcMillis = endUtcMillis,
         )
 
         val exceptionsToMove = allExceptions.filter { !it.originalStartLocal.isBefore(splitPointLocal) }
@@ -298,6 +306,9 @@ class RecurrenceEngine @Inject constructor() {
             exceptionsToMove = exceptionsToMove,
         )
     }
+
+    private fun parseRuleOrNull(rruleStr: String): RecurrenceRule? =
+        runCatching { RecurrenceRule(rruleStr) }.getOrNull()
 
     private fun buildTimedOccurrence(
         event: Event,

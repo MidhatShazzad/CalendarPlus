@@ -8,10 +8,10 @@ import android.os.Build
 import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.midhatshazzad.calendarplus.data.prefs.AppPreferences
 import io.github.midhatshazzad.calendarplus.data.repo.CalendarRepository
+import io.github.midhatshazzad.calendarplus.domain.reminders.ReminderTriggerCalculator
 import io.github.midhatshazzad.calendarplus.widget.WidgetUpdater
 import java.time.ZoneId
 import java.time.ZonedDateTime
-import java.time.format.DateTimeFormatter
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -23,7 +23,6 @@ class ReminderScheduler @Inject constructor(
     private val agendaNotificationManager: AgendaNotificationManager,
     private val widgetUpdater: WidgetUpdater,
 ) {
-    private val timeFormatter = DateTimeFormatter.ofPattern("HH:mm")
 
     suspend fun scheduleNext() {
         agendaNotificationManager.refresh()
@@ -33,43 +32,30 @@ class ReminderScheduler @Inject constructor(
         val now = ZonedDateTime.now()
         val nowMillis = now.toInstant().toEpochMilli()
         val today = now.toLocalDate()
+        val zone = ZoneId.systemDefault()
         val occurrences = repository.getOccurrencesOnce(today, today.plusDays(14))
 
-        // 1. Arm soonest upcoming reminder
+        // 1. Arm soonest upcoming reminder batch (all events sharing the earliest trigger timestamp)
         val remindersByEvent = repository.getAllReminders().groupBy { it.eventId }
-        var nextReminderTriggerMillis: Long? = null
-        var nextReminderEventId: Long = -1L
-        var nextReminderTitle = ""
-        var nextReminderSubtitle = ""
-
-        val zone = ZoneId.systemDefault()
-        for (occ in occurrences) {
-            val eventReminders = remindersByEvent[occ.eventId].orEmpty()
-            if (eventReminders.isEmpty()) continue
-
-            val occStartZoned = occ.startZoned ?: occ.startDate?.atStartOfDay()?.atZone(zone) ?: continue
-            val occStartMillis = occStartZoned.toInstant().toEpochMilli()
-
-            for (rem in eventReminders) {
-                val triggerMillis = occStartMillis - rem.minutesBefore * 60_000L
-                if (triggerMillis > nowMillis && (nextReminderTriggerMillis == null || triggerMillis < nextReminderTriggerMillis)) {
-                    nextReminderTriggerMillis = triggerMillis
-                    nextReminderEventId = occ.eventId
-                    nextReminderTitle = occ.title
-                    nextReminderSubtitle = if (occ.isAllDay) {
-                        "All-day event"
-                    } else {
-                        "Starts at ${occStartZoned.format(timeFormatter)}"
-                    }
-                }
-            }
-        }
+        val nextBatch = ReminderTriggerCalculator.selectNextBatch(
+            occurrences = occurrences,
+            remindersByEvent = remindersByEvent,
+            nowMillis = nowMillis,
+            zone = zone,
+        )
 
         val reminderIntent = Intent(context, ReminderReceiver::class.java).apply {
             action = ReminderReceiver.ACTION_TRIGGER_REMINDER
-            putExtra(ReminderReceiver.EXTRA_EVENT_ID, nextReminderEventId)
-            putExtra(ReminderReceiver.EXTRA_TITLE, nextReminderTitle)
-            putExtra(ReminderReceiver.EXTRA_SUBTITLE, nextReminderSubtitle)
+            if (nextBatch != null) {
+                putExtra(ReminderReceiver.EXTRA_TRIGGER_MILLIS, nextBatch.triggerMillis)
+                putExtra(ReminderReceiver.EXTRA_EVENT_IDS, nextBatch.items.map { it.eventId }.toLongArray())
+                putExtra(
+                    ReminderReceiver.EXTRA_OCCURRENCE_STARTS,
+                    nextBatch.items.map { it.occurrenceStartLocal }.toTypedArray(),
+                )
+                putExtra(ReminderReceiver.EXTRA_TITLES, nextBatch.items.map { it.title }.toTypedArray())
+                putExtra(ReminderReceiver.EXTRA_SUBTITLES, nextBatch.items.map { it.subtitle }.toTypedArray())
+            }
         }
         val reminderPi = PendingIntent.getBroadcast(
             context,
@@ -77,8 +63,8 @@ class ReminderScheduler @Inject constructor(
             reminderIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        if (nextReminderTriggerMillis != null) {
-            armExactOrIdle(alarmManager, nextReminderTriggerMillis, reminderPi)
+        if (nextBatch != null) {
+            armExactOrIdle(alarmManager, nextBatch.triggerMillis, reminderPi)
         } else {
             alarmManager.cancel(reminderPi)
         }
@@ -108,6 +94,29 @@ class ReminderScheduler @Inject constructor(
             }
         } else {
             alarmManager.cancel(agendaPi)
+        }
+    }
+
+    suspend fun deliverDueBetween(afterMillis: Long, upToMillis: Long, excludeKeys: Set<Pair<Long, String>>) {
+        if (upToMillis <= afterMillis) return
+        val today = ZonedDateTime.now().toLocalDate()
+        val zone = ZoneId.systemDefault()
+        val occurrences = repository.getOccurrencesOnce(today.minusDays(1), today.plusDays(14))
+        val remindersByEvent = repository.getAllReminders().groupBy { it.eventId }
+        val missed = ReminderTriggerCalculator.collectUpcoming(
+            occurrences = occurrences,
+            remindersByEvent = remindersByEvent,
+            afterMillis = afterMillis,
+            zone = zone,
+        ).filter { it.triggerMillis <= upToMillis && (it.eventId to it.occurrenceStartLocal) !in excludeKeys }
+
+        missed.distinctBy { it.eventId to it.occurrenceStartLocal }.forEach { item ->
+            agendaNotificationManager.showReminderNotification(
+                eventId = item.eventId,
+                occurrenceStartLocal = item.occurrenceStartLocal,
+                title = item.title,
+                subtitle = item.subtitle,
+            )
         }
     }
 

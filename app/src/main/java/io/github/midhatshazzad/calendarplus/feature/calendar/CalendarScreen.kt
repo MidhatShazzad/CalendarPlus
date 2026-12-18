@@ -38,6 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -51,17 +52,17 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.time.temporal.TemporalAdjusters
-import java.util.Locale
 
 private val monthYearFormatter = DateTimeFormatter.ofPattern("MMMM yyyy")
+private val weekRangeFormatter = DateTimeFormatter.ofPattern("MMM d")
 private val dayHeaderFormatter = DateTimeFormatter.ofPattern("EEEE, MMM d")
 
 @Composable
 fun CalendarScreen(
     onEventClick: (eventId: Long, occurrenceStart: String) -> Unit,
     onSearchClick: () -> Unit,
-    onSelectedDateChange: (LocalDate) -> Unit = {},
     modifier: Modifier = Modifier,
+    onSelectedDateChange: (LocalDate) -> Unit = {},
     viewModel: CalendarViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -122,8 +123,17 @@ private fun CalendarHeader(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            val headerTitle = when (state.viewMode) {
+                CalendarViewMode.MONTH -> state.visibleMonth.format(monthYearFormatter)
+                CalendarViewMode.WEEK -> {
+                    val weekStart = state.selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+                    val weekEnd = weekStart.plusDays(6)
+                    "${weekStart.format(weekRangeFormatter)} – ${weekEnd.format(weekRangeFormatter)}, ${weekEnd.year}"
+                }
+                CalendarViewMode.DAY -> state.selectedDate.format(dayHeaderFormatter)
+            }
             Text(
-                text = state.visibleMonth.format(monthYearFormatter),
+                text = headerTitle,
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
@@ -172,6 +182,7 @@ private fun CalendarHeader(
 
 @Composable
 private fun DayOfWeekHeader() {
+    val locale = LocalLocale.current.platformLocale
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -188,7 +199,7 @@ private fun DayOfWeekHeader() {
         )
         for (day in days) {
             Text(
-                text = day.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
+                text = day.getDisplayName(TextStyle.SHORT, locale),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -205,7 +216,7 @@ private fun MonthGrid(
 ) {
     val firstOfMonth = state.visibleMonth.atDay(1)
     val gridStart = firstOfMonth.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-    val today = LocalDate.now()
+    val today = state.today
 
     DayOfWeekHeader()
     Column(modifier = Modifier.padding(horizontal = 8.dp)) {
@@ -236,7 +247,7 @@ private fun WeekStrip(
     onDateSelect: (LocalDate) -> Unit,
 ) {
     val weekStart = state.selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
-    val today = LocalDate.now()
+    val today = state.today
 
     DayOfWeekHeader()
     Row(

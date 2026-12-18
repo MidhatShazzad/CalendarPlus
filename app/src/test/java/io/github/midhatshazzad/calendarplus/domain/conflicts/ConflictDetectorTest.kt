@@ -106,4 +106,50 @@ class ConflictDetectorTest {
         )
         assertTrue(excluded.isEmpty())
     }
+
+    @Test
+    fun externalConflicts_midnightCrossingOccurrenceComputesValidOverlapRange() {
+        val zone = ZoneId.of("UTC")
+        val sunday = LocalDate.of(2026, 9, 6)
+        val monday = LocalDate.of(2026, 9, 7)
+        val nightShift = Occurrence(
+            eventId = 100L,
+            calendarId = 1L,
+            categoryId = null,
+            colorArgb = null,
+            title = "Night Shift",
+            description = "",
+            location = "",
+            eventType = EventType.WORK_SHIFT,
+            isAllDay = false,
+            isRecurring = false,
+            isException = false,
+            originalStartLocal = sunday.atTime(23, 0),
+            startZoned = sunday.atTime(23, 0).atZone(zone),
+            endZoned = monday.atTime(2, 0).atZone(zone),
+            startDate = null,
+            endDate = null,
+            zoneId = zone,
+        )
+        val slots = listOf(
+            RoutineSlot(
+                title = "Early Study",
+                daysOfWeek = listOf(DayOfWeek.MONDAY),
+                startTime = LocalTime.of(1, 0),
+                endTime = LocalTime.of(3, 0),
+            ),
+        )
+
+        val conflicts = detector.findExternalConflicts(
+            slots = slots,
+            rangeStart = monday,
+            rangeEndInclusive = monday,
+            existingOccurrences = listOf(nightShift),
+            zoneId = zone,
+        )
+
+        assertEquals(1, conflicts.size)
+        assertEquals(LocalTime.of(1, 0), conflicts[0].startTime)
+        assertEquals(LocalTime.of(2, 0), conflicts[0].endTime)
+    }
 }

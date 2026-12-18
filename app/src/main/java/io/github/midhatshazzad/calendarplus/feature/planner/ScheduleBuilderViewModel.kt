@@ -10,6 +10,8 @@ import io.github.midhatshazzad.calendarplus.domain.conflicts.ScheduleConflict
 import io.github.midhatshazzad.calendarplus.domain.model.RoutineSchedule
 import io.github.midhatshazzad.calendarplus.domain.model.RoutineSlot
 import io.github.midhatshazzad.calendarplus.domain.model.ScheduleKind
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -22,6 +24,8 @@ import javax.inject.Inject
 
 data class RoutineSlotDraft(
     val key: Int,
+    val id: Long = 0L,
+    val eventId: Long? = null,
     val title: String = "",
     val location: String = "",
     val daysOfWeek: Set<DayOfWeek> = setOf(DayOfWeek.MONDAY, DayOfWeek.WEDNESDAY),
@@ -30,7 +34,9 @@ data class RoutineSlotDraft(
     val reminderMinutes: Int? = 15,
 ) {
     fun toDomain(scheduleId: Long = 0L) = RoutineSlot(
+        id = id,
         scheduleId = scheduleId,
+        eventId = eventId,
         title = title,
         location = location,
         daysOfWeek = daysOfWeek.sortedBy { it.value },
@@ -64,6 +70,7 @@ class ScheduleBuilderViewModel @Inject constructor(
     private val argScheduleId: Long? = savedStateHandle.get<Long>("scheduleId")?.takeIf { it > 0L }
     private var nextSlotKey = 2
     private var createdAtMillis = 0L
+    private var conflictJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         ScheduleBuilderUiState(scheduleId = argScheduleId),
@@ -78,6 +85,8 @@ class ScheduleBuilderViewModel @Inject constructor(
                 val drafts = existing.slots.mapIndexed { idx, slot ->
                     RoutineSlotDraft(
                         key = idx + 1,
+                        id = slot.id,
+                        eventId = slot.eventId,
                         title = slot.title,
                         location = slot.location,
                         daysOfWeek = slot.daysOfWeek.toSet(),
@@ -156,11 +165,13 @@ class ScheduleBuilderViewModel @Inject constructor(
     }
 
     private fun refreshConflicts() {
-        val current = _uiState.value
-        val validSlots = current.slots
-            .filter { it.daysOfWeek.isNotEmpty() && it.endTime.isAfter(it.startTime) }
-            .map { it.toDomain() }
-        viewModelScope.launch {
+        conflictJob?.cancel()
+        conflictJob = viewModelScope.launch {
+            delay(150)
+            val current = _uiState.value
+            val validSlots = current.slots
+                .filter { it.daysOfWeek.isNotEmpty() && it.endTime.isAfter(it.startTime) }
+                .map { it.toDomain() }
             val found = scheduleRepository.checkConflicts(
                 startDate = current.startDate,
                 endDate = current.endDate,

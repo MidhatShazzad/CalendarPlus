@@ -25,10 +25,10 @@ Repositories (data/repo/*) ──► Room 3 DAOs & Entities (data/db/*) ──�
 | Root | `CalendarPlusApp`, `MainActivity` | App startup, notification channel init, Compose root host |
 | `di/` | `AppModule` | Hilt `@Singleton` database & DAO bindings |
 | `navigation/` | `CalendarPlusNav` | Bottom bar (5 tabs: Calendar, Agenda, Planner, Stats, Settings) + modal routes (`search`, `annual_events`, `free_time`, `event_editor`, `schedule_builder`) |
-| `core/` | `time/TimeUtils`, `notifications/NotificationChannels`, `ui/ColorPresets`, `ui/OccurrenceCard` | Shared utilities & Material 3 UI primitives (`ui/theme/` currently sits at root and will move to `core/ui/theme/`) |
+| `core/` | `time/TimeUtils`, `time/DateTicker`, `notifications/NotificationChannels`, `ui/ColorPresets`, `ui/OccurrenceCard`, `ui/theme/` | Shared utilities & Material 3 UI primitives |
 | `data/` | `db/` (`CalendarDatabase`, `Entities`, `Daos`, `ChecklistDao`, `Converters`, `EntityMappers`), `prefs/AppPreferences`, `repo/` (`CalendarRepository`, `ChecklistRepository`, `ScheduleRepository`) | Owns persistence & maps Room entities to `domain/model/*` |
-| `domain/` | `model/` (`CalendarModels`, `ChecklistModels`, `ScheduleModels`), `recurrence/RecurrenceEngine`, `conflicts/ConflictDetector`, `freetime/FreeTimeFinder` | Pure Kotlin business logic; zero Android/Room imports |
-| `feature/` | `calendar/`, `agenda/` (incl. `FreeTimeScreen`), `events/`, `planner/` (`Planner`, `ScheduleBuilder`, `AnnualEvents`), `search/`, `settings/` | Compose screens + Hilt ViewModels |
+| `domain/` | `model/` (`CalendarModels`, `ChecklistModels`, `ScheduleModels`), `recurrence/RecurrenceEngine`, `conflicts/ConflictDetector`, `freetime/FreeTimeFinder`, `reminders/ReminderTriggerCalculator` | Pure Kotlin business logic; zero Android/Room imports |
+| `feature/` | `calendar/`, `agenda/` (`AgendaScreen`, `FreeTimeScreen`, `FreeTimeViewModel`), `events/` (`EventEditorScreen`, `EventEditorDialogs`, `EventEditorViewModel`), `planner/` (`Planner`, `ScheduleBuilder`, `AnnualEvents`), `search/`, `settings/` | Compose screens + Hilt ViewModels |
 | `reminders/` | `ReminderScheduler`, `ReminderReceiver`, `AgendaNotificationManager`, `ReminderSyncWorker` | Never-poll alarm scheduling & persistent agenda notification |
 | `widget/` | `CalendarWidget`, `WeeklyCalendarWidget`, `CalendarWidgetReceiver`, `WeeklyCalendarWidgetReceiver`, `WidgetUpdater` | Glance home-screen widgets |
 
@@ -43,11 +43,7 @@ Repositories (data/repo/*) ──► Room 3 DAOs & Entities (data/db/*) ──�
    - **Series edits:** `THIS_OCCURRENCE` writes an `EventException`; `ENTIRE_SERIES` updates the parent `Event`; `THIS_AND_FUTURE` truncates the parent with `UNTIL` and moves future exceptions atomically via `EventDao.applySeriesSplit`.
 3. **Never-Poll Scheduling:** `ReminderScheduler` arms `AlarmManager` (`setExactAndAllowWhileIdle` when permitted) for the next reminder and next agenda/widget boundary (event start/end or midnight), re-armed by `ReminderReceiver` (on fire, boot, package replace, time/timezone change) and backed up by `ReminderSyncWorker` (24-hour `WorkManager` job).
 
-## Known Architectural Debt (Tracked for Phase 2 Optimization)
+## Remaining Structural Notes
 
-- `ChecklistRepository` and `EventEditorViewModel` currently use `ChecklistItemEntity` / `ChecklistTemplateEntity` directly instead of `domain/model/ChecklistModels.kt`.
-- `ui/theme/` sits at the root package rather than `core/ui/theme/`.
-- `FreeTimeViewModel` is embedded inside `FreeTimeScreen.kt` and runs `FreeTimeFinder.find` during composition.
-- `CalendarRepository.observeOccurrences` runs expansion/sorting on the collector dispatcher and uses an unchunked SQLite `IN (:eventIds)` query.
-- `AgendaViewModel`, `FreeTimeViewModel`, and `AnnualEventsViewModel` cache `LocalDate.now()` at instantiation instead of reacting to date/midnight changes.
-- `EventEditorScreen.kt` (700 lines) and `EventEditorViewModel.kt` (430 lines) need modular splitting.
+- `EventEditorViewModel.kt` (~410 lines) can be further split into checklist/reminder sub-delegates if M8+ expands editor scope.
+- `AppPreferences` uses `SharedPreferences`; migrate to DataStore when M8+ adds backup/holiday/UI preferences.

@@ -232,4 +232,59 @@ class RecurrenceEngineTest {
         )
         assertEquals(listOf(LocalDate.of(2026, 1, 5)), oldOccs.map { it.startZoned?.toLocalDate() })
     }
+
+    @Test
+    fun splitSeries_allDayUsesDateUntilAcrossNonUtcZones() {
+        val dhakaZone = ZoneId.of("Asia/Dhaka")
+        val parent = Event(
+            id = 8L,
+            calendarId = 1L,
+            title = "All-Day Standup",
+            isAllDay = true,
+            startDate = LocalDate.of(2026, 3, 1),
+            endDate = LocalDate.of(2026, 3, 1),
+            zoneId = dhakaZone,
+            rrule = "FREQ=DAILY",
+        )
+        val splitPoint = LocalDate.of(2026, 3, 4).atStartOfDay()
+        val split = engine.splitSeries(
+            parent = parent,
+            splitPointLocal = splitPoint,
+            allExceptions = emptyList(),
+            newSeriesTemplate = parent.copy(startDate = LocalDate.of(2026, 3, 4), endDate = LocalDate.of(2026, 3, 4)),
+        )
+
+        assertTrue(split.updatedParent.rrule!!.endsWith("UNTIL=20260303"))
+
+        val oldOccs = engine.expand(
+            event = split.updatedParent,
+            rangeStart = LocalDate.of(2026, 3, 1),
+            rangeEndInclusive = LocalDate.of(2026, 3, 10),
+            displayZone = ZoneId.of("America/New_York"),
+        )
+        assertEquals(
+            listOf(LocalDate.of(2026, 3, 1), LocalDate.of(2026, 3, 2), LocalDate.of(2026, 3, 3)),
+            oldOccs.map { it.startDate },
+        )
+    }
+
+    @Test
+    fun malformedRrule_returnsEmptySafely() {
+        val broken = Event(
+            id = 9L,
+            calendarId = 1L,
+            title = "Broken",
+            isAllDay = false,
+            startLocal = LocalDateTime.of(2026, 5, 1, 9, 0),
+            zoneId = ZoneId.of("UTC"),
+            rrule = "NOT_A_VALID_RRULE",
+            durationMinutes = 30L,
+        )
+        val occs = engine.expand(
+            event = broken,
+            rangeStart = LocalDate.of(2026, 5, 1),
+            rangeEndInclusive = LocalDate.of(2026, 5, 7),
+        )
+        assertTrue(occs.isEmpty())
+    }
 }

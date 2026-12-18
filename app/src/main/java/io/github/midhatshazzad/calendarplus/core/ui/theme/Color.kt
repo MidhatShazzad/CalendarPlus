@@ -1,4 +1,4 @@
-package io.github.midhatshazzad.calendarplus.ui.theme
+package io.github.midhatshazzad.calendarplus.core.ui.theme
 
 import androidx.compose.ui.graphics.Color
 

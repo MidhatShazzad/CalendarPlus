@@ -75,9 +75,9 @@ interface EventDao {
         INNER JOIN calendars c ON e.calendarId = c.id
         WHERE c.isVisible = 1
           AND (
-            e.title LIKE '%' || :query || '%'
-            OR e.description LIKE '%' || :query || '%'
-            OR e.location LIKE '%' || :query || '%'
+            e.title LIKE '%' || :query || '%' ESCAPE '\'
+            OR e.description LIKE '%' || :query || '%' ESCAPE '\'
+            OR e.location LIKE '%' || :query || '%' ESCAPE '\'
           )
         ORDER BY e.updatedAtUtcMillis DESC
         LIMIT 100
@@ -99,6 +99,9 @@ interface EventDao {
 
     @Query("SELECT * FROM event_exceptions WHERE eventId = :eventId")
     suspend fun getExceptionsForEvent(eventId: Long): List<EventExceptionEntity>
+
+    @Query("SELECT * FROM event_exceptions WHERE eventId = :eventId AND originalStartLocal = :originalStartLocal LIMIT 1")
+    suspend fun getException(eventId: Long, originalStartLocal: LocalDateTime): EventExceptionEntity?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertException(exception: EventExceptionEntity): Long

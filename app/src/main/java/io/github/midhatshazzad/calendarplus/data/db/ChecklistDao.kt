@@ -4,6 +4,7 @@ import androidx.room3.Dao
 import androidx.room3.Insert
 import androidx.room3.Query
 import androidx.room3.Transaction
+import androidx.room3.Update
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -47,15 +48,36 @@ interface ChecklistDao {
     @Insert
     suspend fun insertItems(items: List<ChecklistItemEntity>)
 
+    @Update
+    suspend fun updateItems(items: List<ChecklistItemEntity>)
+
+    @Query("DELETE FROM checklist_items WHERE id IN (:ids)")
+    suspend fun deleteItemsByIds(ids: List<Long>)
+
     @Query("DELETE FROM checklist_templates WHERE id = :templateId")
     suspend fun deleteTemplate(templateId: Long)
 
     @Transaction
-    suspend fun replaceEventItems(eventId: Long, titles: List<String>) {
-        deleteItemsForEvent(eventId)
-        insertItems(titles.mapIndexed { index, title ->
-            ChecklistItemEntity(eventId = eventId, title = title, position = index)
-        })
+    suspend fun syncEventItems(eventId: Long, desired: List<ChecklistItemEntity>) {
+        val existingById = getItems(eventId).associateBy { it.id }
+        val retainedIds = desired.mapNotNull { item -> item.id.takeIf { it > 0L && it in existingById } }.toSet()
+        val removedIds = existingById.keys.filter { it !in retainedIds }
+        removedIds.chunked(500).forEach { chunk -> deleteItemsByIds(chunk) }
+
+        val toUpdate = mutableListOf<ChecklistItemEntity>()
+        val toInsert = mutableListOf<ChecklistItemEntity>()
+        desired.forEachIndexed { index, item ->
+            val normalized = item.copy(eventId = eventId, position = index)
+            if (normalized.id in retainedIds) {
+                if (existingById[normalized.id] != normalized) {
+                    toUpdate += normalized
+                }
+            } else {
+                toInsert += normalized.copy(id = 0L)
+            }
+        }
+        if (toUpdate.isNotEmpty()) updateItems(toUpdate)
+        if (toInsert.isNotEmpty()) insertItems(toInsert)
     }
 
     @Transaction

@@ -1,6 +1,7 @@
 package io.github.midhatshazzad.calendarplus.data.prefs
 
 import android.content.Context
+import androidx.core.content.edit
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -20,7 +21,7 @@ class AppPreferences @Inject constructor(
     val agendaNotificationEnabled: StateFlow<Boolean> = _agendaNotificationEnabled.asStateFlow()
 
     fun setAgendaNotificationEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean(KEY_AGENDA_NOTIFICATION, enabled).apply()
+        prefs.edit { putBoolean(KEY_AGENDA_NOTIFICATION, enabled) }
         _agendaNotificationEnabled.value = enabled
     }
 

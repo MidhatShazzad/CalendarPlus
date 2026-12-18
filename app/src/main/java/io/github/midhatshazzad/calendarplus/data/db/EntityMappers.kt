@@ -2,6 +2,8 @@ package io.github.midhatshazzad.calendarplus.data.db
 
 import io.github.midhatshazzad.calendarplus.domain.model.Calendar
 import io.github.midhatshazzad.calendarplus.domain.model.Category
+import io.github.midhatshazzad.calendarplus.domain.model.ChecklistItem
+import io.github.midhatshazzad.calendarplus.domain.model.ChecklistTemplate
 import io.github.midhatshazzad.calendarplus.domain.model.Event
 import io.github.midhatshazzad.calendarplus.domain.model.EventException
 import io.github.midhatshazzad.calendarplus.domain.model.Reminder
@@ -176,4 +178,28 @@ fun RoutineSlot.toEntity() = RoutineSlotEntity(
     startTime = startTime,
     endTime = endTime,
     reminderMinutes = reminderMinutes,
+)
+
+fun ChecklistItemEntity.toDomain() = ChecklistItem(
+    id = id,
+    eventId = eventId,
+    title = title,
+    position = position,
+)
+
+fun ChecklistItem.toEntity() = ChecklistItemEntity(
+    id = id,
+    eventId = eventId,
+    title = title,
+    position = position,
+)
+
+fun ChecklistTemplateEntity.toDomain() = ChecklistTemplate(
+    id = id,
+    name = name,
+)
+
+fun ChecklistTemplate.toEntity() = ChecklistTemplateEntity(
+    id = id,
+    name = name,
 )

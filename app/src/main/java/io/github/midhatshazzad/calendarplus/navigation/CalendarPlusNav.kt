@@ -18,9 +18,10 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +65,11 @@ private val topLevelDestinations = listOf(
     TopLevelDestination.Settings,
 )
 
+data class EventDeepLink(
+    val eventId: Long,
+    val occurrenceStart: String,
+)
+
 private const val SEARCH_ROUTE = "search"
 private const val ANNUAL_EVENTS_ROUTE = "annual_events"
 private const val FREE_TIME_ROUTE = "free_time"
@@ -72,11 +78,28 @@ private const val EVENT_EDITOR_ROUTE =
 private const val SCHEDULE_BUILDER_ROUTE = "schedule_builder?scheduleId={scheduleId}"
 
 @Composable
-fun CalendarPlusNav() {
+fun CalendarPlusNav(
+    pendingDeepLink: EventDeepLink? = null,
+    onDeepLinkConsumed: () -> Unit = {},
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = backStackEntry?.destination
-    var calendarSelectedDate by remember { mutableStateOf(LocalDate.now()) }
+    var calendarSelectedDateStr by rememberSaveable { mutableStateOf(LocalDate.now().toString()) }
+    val calendarSelectedDate = runCatching { LocalDate.parse(calendarSelectedDateStr) }.getOrElse { LocalDate.now() }
+
+    LaunchedEffect(pendingDeepLink) {
+        if (pendingDeepLink != null) {
+            val initialDate = pendingDeepLink.occurrenceStart.substringBefore('T')
+                .ifBlank { LocalDate.now().toString() }
+            navController.navigate(
+                "event_editor?eventId=${pendingDeepLink.eventId}&initialDate=$initialDate&occurrenceStart=${pendingDeepLink.occurrenceStart}",
+            ) {
+                launchSingleTop = true
+            }
+            onDeepLinkConsumed()
+        }
+    }
     val isTopLevel = topLevelDestinations.any { dest ->
         currentDestination?.hierarchy?.any { it.route == dest.route } == true
     }
@@ -143,7 +166,7 @@ fun CalendarPlusNav() {
                         )
                     },
                     onSearchClick = { navController.navigate(SEARCH_ROUTE) },
-                    onSelectedDateChange = { calendarSelectedDate = it },
+                    onSelectedDateChange = { calendarSelectedDateStr = it.toString() },
                 )
             }
             composable(TopLevelDestination.Agenda.route) {

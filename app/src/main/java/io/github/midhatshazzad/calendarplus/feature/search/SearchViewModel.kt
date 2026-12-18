@@ -7,12 +7,16 @@ import io.github.midhatshazzad.calendarplus.data.repo.CalendarRepository
 import io.github.midhatshazzad.calendarplus.domain.model.Category
 import io.github.midhatshazzad.calendarplus.domain.model.Event
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
@@ -29,11 +33,14 @@ class SearchViewModel @Inject constructor(
 
     private val queryFlow = MutableStateFlow("")
 
-    @OptIn(ExperimentalCoroutinesApi::class)
-    private val resultsFlow = queryFlow.flatMapLatest { q ->
-        val trimmed = q.trim()
-        if (trimmed.isEmpty()) flowOf(emptyList()) else repository.searchEvents(trimmed)
-    }
+    @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
+    private val resultsFlow = queryFlow
+        .map { it.trim() }
+        .debounce(200)
+        .distinctUntilChanged()
+        .flatMapLatest { trimmed ->
+            if (trimmed.isEmpty()) flowOf(emptyList()) else repository.searchEvents(trimmed)
+        }
 
     val uiState: StateFlow<SearchUiState> = combine(
         queryFlow,

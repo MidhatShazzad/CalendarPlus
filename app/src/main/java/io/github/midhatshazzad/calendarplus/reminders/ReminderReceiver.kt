@@ -26,11 +26,35 @@ class ReminderReceiver : BroadcastReceiver() {
         scope.launch {
             try {
                 if (intent.action == ACTION_TRIGGER_REMINDER) {
-                    val eventId = intent.getLongExtra(EXTRA_EVENT_ID, -1L)
-                    val title = intent.getStringExtra(EXTRA_TITLE).orEmpty()
-                    val subtitle = intent.getStringExtra(EXTRA_SUBTITLE).orEmpty()
-                    if (eventId > 0L && title.isNotBlank()) {
-                        agendaNotificationManager.showReminderNotification(eventId, title, subtitle)
+                    val triggerMillis = intent.getLongExtra(EXTRA_TRIGGER_MILLIS, -1L)
+                    val eventIds = intent.getLongArrayExtra(EXTRA_EVENT_IDS) ?: LongArray(0)
+                    val occStarts = intent.getStringArrayExtra(EXTRA_OCCURRENCE_STARTS) ?: emptyArray()
+                    val titles = intent.getStringArrayExtra(EXTRA_TITLES) ?: emptyArray()
+                    val subtitles = intent.getStringArrayExtra(EXTRA_SUBTITLES) ?: emptyArray()
+
+                    val delivered = mutableSetOf<Pair<Long, String>>()
+                    for (i in eventIds.indices) {
+                        val eventId = eventIds[i]
+                        val occStart = occStarts.getOrNull(i).orEmpty()
+                        val title = titles.getOrNull(i).orEmpty()
+                        val subtitle = subtitles.getOrNull(i).orEmpty()
+                        if (eventId > 0L && title.isNotBlank()) {
+                            agendaNotificationManager.showReminderNotification(
+                                eventId = eventId,
+                                occurrenceStartLocal = occStart,
+                                title = title,
+                                subtitle = subtitle,
+                            )
+                            delivered += eventId to occStart
+                        }
+                    }
+
+                    if (triggerMillis > 0L) {
+                        scheduler.deliverDueBetween(
+                            afterMillis = triggerMillis,
+                            upToMillis = System.currentTimeMillis(),
+                            excludeKeys = delivered,
+                        )
                     }
                 }
                 scheduler.scheduleNext()
@@ -43,8 +67,10 @@ class ReminderReceiver : BroadcastReceiver() {
     companion object {
         const val ACTION_TRIGGER_REMINDER = "io.github.midhatshazzad.calendarplus.ACTION_TRIGGER_REMINDER"
         const val ACTION_UPDATE_AGENDA = "io.github.midhatshazzad.calendarplus.ACTION_UPDATE_AGENDA"
-        const val EXTRA_EVENT_ID = "extra_event_id"
-        const val EXTRA_TITLE = "extra_title"
-        const val EXTRA_SUBTITLE = "extra_subtitle"
+        const val EXTRA_TRIGGER_MILLIS = "extra_trigger_millis"
+        const val EXTRA_EVENT_IDS = "extra_event_ids"
+        const val EXTRA_OCCURRENCE_STARTS = "extra_occurrence_starts"
+        const val EXTRA_TITLES = "extra_titles"
+        const val EXTRA_SUBTITLES = "extra_subtitles"
     }
 }

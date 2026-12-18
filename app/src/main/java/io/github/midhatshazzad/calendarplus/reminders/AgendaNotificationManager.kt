@@ -23,7 +23,7 @@ import javax.inject.Singleton
 
 @Singleton
 class AgendaNotificationManager @Inject constructor(
-    @ApplicationContext private val context: Context,
+    @param:ApplicationContext private val context: Context,
     private val repository: CalendarRepository,
     private val preferences: AppPreferences,
 ) {
@@ -70,7 +70,7 @@ class AgendaNotificationManager @Inject constructor(
         )
 
         val notification = NotificationCompat.Builder(context, NotificationChannels.AGENDA_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_calendar)
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -82,22 +82,30 @@ class AgendaNotificationManager @Inject constructor(
         manager.notify(AGENDA_NOTIFICATION_ID, notification)
     }
 
-    fun showReminderNotification(eventId: Long, title: String, subtitle: String) {
+    fun showReminderNotification(
+        eventId: Long,
+        occurrenceStartLocal: String,
+        title: String,
+        subtitle: String,
+    ) {
         if (!hasNotificationPermission()) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
 
         val launchIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra(EXTRA_EVENT_ID, eventId)
+            putExtra(EXTRA_OCCURRENCE_START, occurrenceStartLocal)
         }
+        val notifKey = (eventId.toString() + "|" + occurrenceStartLocal).hashCode() and 0x0FFFFFFF
         val contentIntent = PendingIntent.getActivity(
             context,
-            eventId.toInt(),
+            notifKey,
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
 
         val notification = NotificationCompat.Builder(context, NotificationChannels.REMINDERS_CHANNEL_ID)
-            .setSmallIcon(R.mipmap.ic_launcher)
+            .setSmallIcon(R.drawable.ic_stat_calendar)
             .setContentTitle(title)
             .setContentText(subtitle)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -105,7 +113,7 @@ class AgendaNotificationManager @Inject constructor(
             .setContentIntent(contentIntent)
             .build()
 
-        manager.notify((REMINDER_NOTIFICATION_BASE_ID + eventId).toInt(), notification)
+        manager.notify(REMINDER_NOTIFICATION_BASE_ID + notifKey, notification)
     }
 
     fun hasNotificationPermission(): Boolean {
@@ -117,7 +125,9 @@ class AgendaNotificationManager @Inject constructor(
     }
 
     companion object {
+        const val EXTRA_EVENT_ID = "extra_open_event_id"
+        const val EXTRA_OCCURRENCE_START = "extra_open_occurrence_start"
         private const val AGENDA_NOTIFICATION_ID = 1001
-        private const val REMINDER_NOTIFICATION_BASE_ID = 10_000L
+        private const val REMINDER_NOTIFICATION_BASE_ID = 10_000
     }
 }

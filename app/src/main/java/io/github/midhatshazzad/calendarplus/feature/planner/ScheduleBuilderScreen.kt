@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLocale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
@@ -65,7 +66,6 @@ import java.time.LocalTime
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
-import java.util.Locale
 
 private val builderDateFormatter = DateTimeFormatter.ofPattern("MMM d, yyyy")
 private val builderTimeFormatter = DateTimeFormatter.ofPattern("HH:mm")
@@ -365,6 +365,7 @@ private fun SlotEditorCard(
                 modifier = Modifier.fillMaxWidth(),
             )
 
+            val locale = LocalLocale.current.platformLocale
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -382,7 +383,7 @@ private fun SlotEditorCard(
                             }
                         },
                         label = {
-                            Text(day.getDisplayName(TextStyle.SHORT, Locale.getDefault()))
+                            Text(day.getDisplayName(TextStyle.SHORT, locale))
                         },
                     )
                 }

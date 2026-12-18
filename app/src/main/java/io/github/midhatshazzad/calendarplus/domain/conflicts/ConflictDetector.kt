@@ -67,7 +67,7 @@ class ConflictDetector @Inject constructor() {
         val seenKeys = mutableSetOf<String>()
         val conflicts = mutableListOf<ScheduleConflict>()
 
-        // Check each day in range (capped at 14 days for quick live preview, or full range when shorter)
+        // Check each day in range (capped at 30 days for quick live preview)
         val previewEnd = minOf(rangeEndInclusive, rangeStart.plusDays(30))
         var cursor = rangeStart
         while (!cursor.isAfter(previewEnd)) {
@@ -81,6 +81,8 @@ class ConflictDetector @Inject constructor() {
                     val occStart = occ.startZoned!!
                     val occEnd = occ.endZoned!!
                     if (TimeUtils.overlapsTimedRange(slotStart, slotEnd, occStart, occEnd)) {
+                        val overlapStart = if (slotStart.toInstant().isAfter(occStart.toInstant())) slotStart else occStart
+                        val overlapEnd = if (slotEnd.toInstant().isBefore(occEnd.toInstant())) slotEnd else occEnd
                         val key = "${slot.title}|${occ.eventId}|${dow.value}"
                         if (seenKeys.add(key)) {
                             conflicts.add(
@@ -88,8 +90,8 @@ class ConflictDetector @Inject constructor() {
                                     sourceTitle = slot.title.ifBlank { "New slot" },
                                     conflictingTitle = occ.title,
                                     dayLabel = dow.getDisplayName(TextStyle.SHORT, Locale.getDefault()),
-                                    startTime = maxOf(slotStart.toLocalTime(), occStart.toLocalTime()),
-                                    endTime = minOf(slotEnd.toLocalTime(), occEnd.toLocalTime()),
+                                    startTime = overlapStart.withZoneSameInstant(zoneId).toLocalTime(),
+                                    endTime = overlapEnd.withZoneSameInstant(zoneId).toLocalTime(),
                                 ),
                             )
                         }

@@ -3,9 +3,11 @@ package io.github.midhatshazzad.calendarplus.data.db
 import android.content.Context
 import androidx.room3.Room
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.github.midhatshazzad.calendarplus.domain.model.EventType
+import io.github.midhatshazzad.calendarplus.domain.model.ScheduleKind
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -14,8 +16,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.File
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.LocalTime
 import java.time.ZoneId
 
 @RunWith(AndroidJUnit4::class)
@@ -143,5 +148,115 @@ class CalendarDatabaseTest {
         assertEquals(exBefore.originalStartLocal, parentExceptions[0].originalStartLocal)
         assertEquals(1, newSeriesExceptions.size)
         assertEquals("Special Sync", newSeriesExceptions[0].overrideTitle)
+    }
+
+    @Test
+    fun checklistSync_preservesItemIdsAndCompletionStates() = runBlocking {
+        val calId = db.calendarDao().insert(CalendarEntity(name = "Personal", colorArgb = 0xFF1E88E5, isDefault = true))
+        val eventId = db.eventDao().insert(
+            EventEntity(calendarId = calId, title = "Trip", isAllDay = true, startDate = LocalDate.of(2026, 7, 1), endDate = LocalDate.of(2026, 7, 1)),
+        )
+        val occKey = "2026-07-01T00:00"
+        db.checklistDao().syncEventItems(
+            eventId,
+            listOf(
+                ChecklistItemEntity(eventId = eventId, title = "Passport", position = 0),
+                ChecklistItemEntity(eventId = eventId, title = "Charger", position = 1),
+            ),
+        )
+        val initial = db.checklistDao().getItems(eventId)
+        assertEquals(2, initial.size)
+        val passportId = initial[0].id
+        db.checklistDao().setState(ChecklistItemStateEntity(passportId, occKey, true))
+
+        // Reorder and rename Passport -> Passport & Tickets, keeping its ID
+        db.checklistDao().syncEventItems(
+            eventId,
+            listOf(
+                ChecklistItemEntity(id = initial[1].id, eventId = eventId, title = "Charger", position = 0),
+                ChecklistItemEntity(id = passportId, eventId = eventId, title = "Passport & Tickets", position = 1),
+                ChecklistItemEntity(id = 0L, eventId = eventId, title = "Snacks", position = 2),
+            ),
+        )
+
+        val updated = db.checklistDao().getItems(eventId)
+        assertEquals(3, updated.size)
+        assertEquals(passportId, updated[1].id)
+        val states = db.checklistDao().observeStates(eventId, occKey).first()
+        assertTrue(states.any { it.checklistItemId == passportId && it.isComplete })
+    }
+
+    @Test
+    fun migrate_1To5_preservesDataAndValidatesSchema() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = File(context.cacheDir, "migration_test_1_to_5.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val driver = BundledSQLiteDriver()
+        val v1Conn = driver.open(dbFile.absolutePath)
+        try {
+            v1Conn.execSQL("CREATE TABLE IF NOT EXISTS `calendars` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `colorArgb` INTEGER NOT NULL, `isVisible` INTEGER NOT NULL, `isDefault` INTEGER NOT NULL)")
+            v1Conn.execSQL("CREATE TABLE IF NOT EXISTS `categories` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `name` TEXT NOT NULL, `colorArgb` INTEGER NOT NULL, `iconKey` TEXT)")
+            v1Conn.execSQL("CREATE TABLE IF NOT EXISTS `events` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `calendarId` INTEGER NOT NULL, `categoryId` INTEGER, `title` TEXT NOT NULL, `description` TEXT NOT NULL, `location` TEXT NOT NULL, `eventType` TEXT NOT NULL, `isAllDay` INTEGER NOT NULL, `startLocal` TEXT, `endLocal` TEXT, `zoneId` TEXT, `startUtcMillis` INTEGER, `endUtcMillis` INTEGER, `startDate` TEXT, `endDate` TEXT, `rrule` TEXT, `durationMinutes` INTEGER, `recurrenceEndUtcMillis` INTEGER, `createdAtUtcMillis` INTEGER NOT NULL, `updatedAtUtcMillis` INTEGER NOT NULL, FOREIGN KEY(`calendarId`) REFERENCES `calendars`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`categoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )")
+            v1Conn.execSQL("CREATE INDEX IF NOT EXISTS `index_events_calendarId` ON `events` (`calendarId`)")
+            v1Conn.execSQL("CREATE INDEX IF NOT EXISTS `index_events_categoryId` ON `events` (`categoryId`)")
+            v1Conn.execSQL("CREATE INDEX IF NOT EXISTS `index_events_startUtcMillis_endUtcMillis` ON `events` (`startUtcMillis`, `endUtcMillis`)")
+            v1Conn.execSQL("CREATE INDEX IF NOT EXISTS `index_events_startDate_endDate` ON `events` (`startDate`, `endDate`)")
+            v1Conn.execSQL("CREATE INDEX IF NOT EXISTS `index_events_rrule_recurrenceEndUtcMillis` ON `events` (`rrule`, `recurrenceEndUtcMillis`)")
+            v1Conn.execSQL("CREATE TABLE IF NOT EXISTS `event_exceptions` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `eventId` INTEGER NOT NULL, `originalStartLocal` TEXT NOT NULL, `isCancelled` INTEGER NOT NULL, `overrideTitle` TEXT, `overrideDescription` TEXT, `overrideLocation` TEXT, `overrideStartLocal` TEXT, `overrideEndLocal` TEXT, `overrideStartDate` TEXT, `overrideEndDate` TEXT, `overrideZoneId` TEXT, `overrideCategoryId` INTEGER, FOREIGN KEY(`eventId`) REFERENCES `events`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE , FOREIGN KEY(`overrideCategoryId`) REFERENCES `categories`(`id`) ON UPDATE NO ACTION ON DELETE SET NULL )")
+            v1Conn.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_event_exceptions_eventId_originalStartLocal` ON `event_exceptions` (`eventId`, `originalStartLocal`)")
+            v1Conn.execSQL("CREATE INDEX IF NOT EXISTS `index_event_exceptions_overrideCategoryId` ON `event_exceptions` (`overrideCategoryId`)")
+            v1Conn.execSQL("INSERT INTO `calendars` (`id`, `name`, `colorArgb`, `isVisible`, `isDefault`) VALUES (1, 'Personal', 4282339765, 1, 1)")
+            v1Conn.execSQL("INSERT INTO `events` (`id`, `calendarId`, `categoryId`, `title`, `description`, `location`, `eventType`, `isAllDay`, `startDate`, `endDate`, `createdAtUtcMillis`, `updatedAtUtcMillis`) VALUES (1, 1, NULL, 'Legacy Event', '', '', 'STANDARD', 1, '2026-05-01', '2026-05-01', 100, 100)")
+            v1Conn.execSQL("PRAGMA user_version = 1")
+        } finally {
+            v1Conn.close()
+        }
+
+        val migratedDb = Room.databaseBuilder<CalendarDatabase>(context, dbFile.absolutePath)
+            .setDriver(BundledSQLiteDriver())
+            .addMigrations(
+                CalendarDatabase.MIGRATION_1_2,
+                CalendarDatabase.MIGRATION_2_3,
+                CalendarDatabase.MIGRATION_3_4,
+                CalendarDatabase.MIGRATION_4_5,
+            )
+            .build()
+
+        try {
+            val legacyEvent = migratedDb.eventDao().getById(1L)
+            assertEquals("Legacy Event", legacyEvent?.title)
+
+            migratedDb.reminderDao().replaceForEvent(1L, listOf(ReminderEntity(eventId = 1L, minutesBefore = 15)))
+            assertEquals(1, migratedDb.reminderDao().getForEvent(1L).size)
+
+            val schedId = migratedDb.scheduleDao().insertSchedule(
+                RoutineScheduleEntity(
+                    name = "Spring",
+                    kind = ScheduleKind.ACADEMIC,
+                    startDate = LocalDate.of(2026, 1, 1),
+                    endDate = LocalDate.of(2026, 5, 1),
+                ),
+            )
+            migratedDb.scheduleDao().insertSlots(
+                listOf(
+                    RoutineSlotEntity(
+                        scheduleId = schedId,
+                        eventId = 1L,
+                        title = "Math",
+                        daysOfWeek = listOf(DayOfWeek.MONDAY),
+                        startTime = LocalTime.of(9, 0),
+                        endTime = LocalTime.of(10, 0),
+                    ),
+                ),
+            )
+            assertEquals(1, migratedDb.scheduleDao().getWithSlots(schedId)?.slots?.size)
+
+            migratedDb.checklistDao().syncEventItems(1L, listOf(ChecklistItemEntity(eventId = 1L, title = "Notes", position = 0)))
+            assertEquals(1, migratedDb.checklistDao().getItems(1L).size)
+        } finally {
+            migratedDb.close()
+            dbFile.delete()
+        }
     }
 }

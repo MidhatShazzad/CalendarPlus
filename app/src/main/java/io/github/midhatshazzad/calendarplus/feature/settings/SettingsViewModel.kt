@@ -47,9 +47,18 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    fun updateCategory(category: Category, name: String, colorArgb: Long) {
+        if (name.isBlank()) return
+        viewModelScope.launch {
+            repository.updateCategory(category.copy(name = name.trim(), colorArgb = colorArgb))
+            reminderScheduler.scheduleNext()
+        }
+    }
+
     fun deleteCategory(categoryId: Long) {
         viewModelScope.launch {
             repository.deleteCategory(categoryId)
+            reminderScheduler.scheduleNext()
         }
     }
 }

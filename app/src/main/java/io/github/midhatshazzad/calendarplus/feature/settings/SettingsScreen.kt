@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
@@ -50,7 +51,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.midhatshazzad.calendarplus.BuildConfig
 import io.github.midhatshazzad.calendarplus.core.ui.ColorPresets
+import io.github.midhatshazzad.calendarplus.domain.model.Category
 
 @Composable
 fun SettingsScreen(
@@ -62,6 +65,8 @@ fun SettingsScreen(
     val agendaEnabled by viewModel.agendaNotificationEnabled.collectAsStateWithLifecycle()
     var hasNotifPerm by remember { mutableStateOf(viewModel.hasNotificationPermission()) }
     var showAddDialog by remember { mutableStateOf(false) }
+    var editingCategory by remember { mutableStateOf<Category?>(null) }
+    var deletingCategory by remember { mutableStateOf<Category?>(null) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -186,36 +191,91 @@ fun SettingsScreen(
                             .weight(1f)
                             .padding(horizontal = 12.dp),
                     )
-                    IconButton(onClick = { viewModel.deleteCategory(cat.id) }) {
+                    IconButton(onClick = { editingCategory = cat }) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit category")
+                    }
+                    IconButton(onClick = { deletingCategory = cat }) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete category")
                     }
                 }
             }
         }
+
+        item {
+            HorizontalDivider(modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
+            Text(
+                text = "CalendarPlus v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 
     if (showAddDialog) {
-        AddCategoryDialog(
+        CategoryDialog(
+            title = "New Category",
+            confirmLabel = "Add",
+            initialName = "",
+            initialColor = ColorPresets.eventColors.first(),
             onDismiss = { showAddDialog = false },
-            onAdd = { name, color ->
+            onConfirm = { name, color ->
                 viewModel.addCategory(name, color)
                 showAddDialog = false
+            },
+        )
+    }
+
+    editingCategory?.let { cat ->
+        CategoryDialog(
+            title = "Edit Category",
+            confirmLabel = "Save",
+            initialName = cat.name,
+            initialColor = cat.colorArgb,
+            onDismiss = { editingCategory = null },
+            onConfirm = { name, color ->
+                viewModel.updateCategory(cat, name, color)
+                editingCategory = null
+            },
+        )
+    }
+
+    deletingCategory?.let { cat ->
+        AlertDialog(
+            onDismissRequest = { deletingCategory = null },
+            title = { Text("Delete Category") },
+            text = { Text("Delete \"${cat.name}\"? Existing events will stay but lose this category tag.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.deleteCategory(cat.id)
+                        deletingCategory = null
+                    },
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingCategory = null }) { Text("Cancel") }
             },
         )
     }
 }
 
 @Composable
-private fun AddCategoryDialog(
+private fun CategoryDialog(
+    title: String,
+    confirmLabel: String,
+    initialName: String,
+    initialColor: Long,
     onDismiss: () -> Unit,
-    onAdd: (String, Long) -> Unit,
+    onConfirm: (String, Long) -> Unit,
 ) {
-    var name by remember { mutableStateOf("") }
-    var selectedColor by remember { mutableLongStateOf(ColorPresets.eventColors.first()) }
+    var name by remember { mutableStateOf(initialName) }
+    var selectedColor by remember { mutableLongStateOf(initialColor) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New Category") },
+        title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
@@ -251,10 +311,10 @@ private fun AddCategoryDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { onAdd(name, selectedColor) },
+                onClick = { onConfirm(name, selectedColor) },
                 enabled = name.isNotBlank(),
             ) {
-                Text("Add")
+                Text(confirmLabel)
             }
         },
         dismissButton = {
